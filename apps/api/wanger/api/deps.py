@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
 from ..core.context import Ctx, org_context, project_context
-from ..core.db import get_db, set_tenant
+from ..core.db import get_db, set_actor, set_tenant
 from ..core.errors import Forbidden, Unauthenticated
 from ..core.logs import request_id
 from ..core.ratelimit import limit
@@ -47,12 +47,14 @@ def current_user(request: Request, db: Db) -> User:
     now = dt.datetime.now(dt.UTC)
     auth = request.headers.get("authorization", "")
     if auth.startswith("Bearer "):
+        set_actor(db, token_hash=digest(auth[7:]))
         token = db.scalar(select(ApiToken).where(ApiToken.token_hash == digest(auth[7:]), ApiToken.revoked_at.is_(None),
                                                  ApiToken.deleted_at.is_(None)))
         if token is None or (token.expires_at and token.expires_at < now):
             raise Unauthenticated("The API token is not valid")
         if token.read_only and request.method not in SAFE:
             raise Forbidden("This API token is read-only")
+        set_tenant(db, token.organization_id)
         limit(f"token:{token.id}", get_settings().api_requests_per_minute)
         if token.last_used_at is None or now - token.last_used_at > dt.timedelta(minutes=5):
             token.last_used_at = now
@@ -75,6 +77,7 @@ def current_user(request: Request, db: Db) -> User:
         user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         raise Unauthenticated("This account is not active")
+    set_actor(db, user_id=user.id)
     return user
 
 

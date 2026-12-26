@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     s3_secret_access_key: str | None = None
     max_upload_mb: int = 200
 
+    antivirus_host: str | None = None  # clamd; see docs/SECURITY_ARCHITECTURE.md
+    antivirus_port: int = 3310
+    antivirus_timeout_seconds: float = 60
+
+    metrics_token: str | None = None  # /api/v1/metrics answers only when this is set
+
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
@@ -40,6 +46,8 @@ class Settings(BaseSettings):
 
     rate_limit_enabled: bool = True
     auth_attempts_per_minute: int = 10
+    # Failed sign-ins against one account from all unknown addresses together, per 15 minutes.
+    auth_failures_per_account: int = 30
     api_requests_per_minute: int = 1200
 
     ai_provider: Literal["disabled", "local", "mock", "openai_compatible"] = "local"
@@ -66,6 +74,8 @@ class Settings(BaseSettings):
                 raise ValueError("WANGER_SECRET_KEY must be a unique value of at least 32 characters")
             if not self.public_url.startswith("https://"):
                 raise ValueError("WANGER_PUBLIC_URL must use https in production")
+            if self.metrics_token is not None and len(self.metrics_token) < 24:
+                raise ValueError("WANGER_METRICS_TOKEN must have at least 24 characters")
             if self.webhook_allow_private_networks:
                 raise ValueError("Webhooks to private networks cannot be enabled in production")
         if self.storage_backend == "s3" and not self.s3_bucket:

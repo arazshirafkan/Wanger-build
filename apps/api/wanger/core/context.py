@@ -50,6 +50,9 @@ def org_context(db: Session, user: User, org_id: uuid.UUID, **kw) -> Ctx:
         # Same answer for "does not exist" and "not yours", so ids cannot be probed.
         raise NotFound("Organization")
     membership, org = row
+    if org.require_mfa and not user.totp_enabled_at:
+        raise Forbidden("This organization requires two-step verification. Turn it on in your account settings.",
+                        code="mfa_required")
     return Ctx(db=db, user=user, org=org, permissions=role_permissions(db, membership.role_id), **kw)
 
 

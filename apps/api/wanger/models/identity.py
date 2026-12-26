@@ -37,6 +37,12 @@ class User(Base, Versioned):
     timezone: Mapped[str | None] = s(64)
     is_active: Mapped[bool] = flag(True)
     preferences: Mapped[dict] = data()
+    # Second factor. The secret is encrypted, recovery codes are digests, and the last accepted step stops replays.
+    totp_secret: Mapped[str | None] = s(300, ro=True)
+    totp_enabled_at: Mapped[dt.datetime | None] = ts(ro=True)
+    totp_last_step: Mapped[int] = integer(default=0, ro=True)
+    recovery_codes: Mapped[list[str]] = mapped_column(ARRAY(String(64)), default=list, nullable=False,
+                                                      server_default="{}")
 
 
 class UserSession(Base, Entity):
@@ -48,6 +54,17 @@ class UserSession(Base, Entity):
     revoked_at: Mapped[dt.datetime | None] = ts()
     user_agent: Mapped[str | None] = s(300)
     ip: Mapped[str | None] = s(64)
+
+
+class SecurityEvent(Base, Entity):
+    """What happened to an account: sign-ins, failures and credential changes. Rows are never updated."""
+
+    __tablename__ = "security_events"
+    __table_args__ = (Index("ix_security_events_recent", "user_id", "created_at"),)
+    user_id: Mapped[uuid.UUID] = ref("users", req=True, index=False)
+    kind: Mapped[str] = s(40, req=True)
+    ip: Mapped[str | None] = s(64)
+    user_agent: Mapped[str | None] = s(300)
 
 
 class AuthToken(Base, Entity):
@@ -83,6 +100,7 @@ class Organization(Base, Versioned):
     hours_per_day: Mapped[Decimal] = num(4, 2, default=8, lo=1, hi=24)
     engineering_standards: Mapped[str | None] = long()
     separation_of_duties: Mapped[bool] = flag(False)
+    require_mfa: Mapped[bool] = flag(False)
     data_retention_days: Mapped[int | None] = integer(lo=30)
 
 

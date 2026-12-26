@@ -9,7 +9,7 @@ from sqlalchemy import delete, or_, select
 
 from .core.db import new_session, set_system
 from .core.logs import configure_logging
-from .models import AuthToken, Notification, Organization, SyncOperation, UserSession
+from .models import AuthToken, Notification, Organization, SecurityEvent, SyncOperation, UserSession
 from .services.outbound import send_emails, send_webhooks
 
 log = logging.getLogger("wanger.worker")
@@ -23,6 +23,7 @@ def clean_up() -> None:
         month = now - dt.timedelta(days=30)
         db.execute(delete(UserSession).where(or_(UserSession.expires_at < month, UserSession.revoked_at < month)))
         db.execute(delete(AuthToken).where(AuthToken.expires_at < month))
+        db.execute(delete(SecurityEvent).where(SecurityEvent.created_at < now - dt.timedelta(days=400)))
         for org_id, days in db.execute(select(Organization.id, Organization.data_retention_days).where(
                 Organization.data_retention_days.is_not(None))).all():
             cutoff = now - dt.timedelta(days=days or 0)

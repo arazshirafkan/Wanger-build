@@ -1,3 +1,4 @@
+import hmac
 import logging
 import time
 import uuid
@@ -5,7 +6,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -14,6 +15,7 @@ from starlette.exceptions import HTTPException
 
 from . import __version__
 from .api import auth, orgs, projects, registers
+from .core import metrics
 from .core.config import get_settings
 from .core.db import get_engine
 from .core.errors import AppError
@@ -59,12 +61,14 @@ def create_app() -> FastAPI:
                     response = _error(500, "internal", "Something went wrong on our side. Quote the request id to support.")
             ms = round((time.perf_counter() - started) * 1000, 1)
             route = request.scope.get("route")
-            log.info("request", extra={"method": request.method, "route": getattr(route, "path", "unmatched"),
-                                       "status": response.status_code, "ms": ms})
+            name = getattr(route, "path", "unmatched")
+            log.info("request", extra={"method": request.method, "route": name, "status": response.status_code,
+                                       "ms": ms})
+            metrics.observe(request.method, name, response.status_code, ms / 1000)
             response.headers["X-Request-Id"] = rid
             response.headers["Server-Timing"] = f"app;dur={ms}"
-            for name, value in HEADERS.items():
-                response.headers.setdefault(name, value)
+            for header, value in HEADERS.items():
+                response.headers.setdefault(header, value)
             if s.is_production:
                 response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
             if response.headers.get("content-type", "").startswith("application/json"):
@@ -135,6 +139,14 @@ def create_app() -> FastAPI:
             log.error("the database role is a superuser or bypasses row-level security; use an ordinary role")
             return _error(503, "unsafe_database_role", "The database role can bypass tenant isolation")
         return {"status": "ready", "schema": revision}
+
+    @app.get(f"{PREFIX}/metrics", include_in_schema=False)
+    def prometheus(request: Request):
+        token = get_settings().metrics_token
+        given = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if not token or not hmac.compare_digest(given.encode(), token.encode()):
+            return _error(404, "not_found", "Not Found")
+        return Response(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
     # Specific project routes come first so a register's /{record_id} cannot shadow them.
     for router in (auth.router, orgs.router, projects.org_router, projects.router, *registers.routers()):

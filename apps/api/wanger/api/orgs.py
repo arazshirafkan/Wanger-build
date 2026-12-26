@@ -20,6 +20,7 @@ from ..core.resource import REGISTRY, describe, label_ids, record
 from ..core.security import encrypt, new_token
 from ..core.units import UNITS, convert
 from ..services import finance, intelligence
+from ..services.messages import compose
 from ..services.outbound import check_target, queue_email
 from .deps import Db, OrgCtx, SessionUser, reply
 
@@ -49,6 +50,7 @@ class OrgProfile(BaseModel):
     hours_per_day: Decimal | None = Field(None, ge=1, le=24, decimal_places=2)
     engineering_standards: str | None = Field(None, max_length=20000)
     separation_of_duties: bool | None = None
+    require_mfa: bool | None = None
     data_retention_days: int | None = Field(None, ge=30, le=36500)
 
     @field_validator("timezone")
@@ -113,6 +115,13 @@ class WebhookIn(BaseModel):
     events: list[Annotated[str, Field(max_length=60)]] = Field(min_length=1, max_length=40)
 
 
+def audit_row(ctx: Ctx, action: str, obj: Any, label: str | None, changes: dict[str, Any] | None = None) -> None:
+    """Administration is recorded like any other change, but is not announced to webhooks."""
+    ctx.db.add(m.AuditLog(organization_id=ctx.org.id, actor_id=ctx.user.id, action=action, label=label,
+                          entity_type=obj.__tablename__, entity_id=obj.id, changes=changes or {},
+                          request_id=ctx.request_id))
+
+
 def org_out(ctx: Ctx) -> dict[str, Any]:
     o = ctx.org
     fields = ["id", "version", "plan", *OrgProfile.model_fields]
@@ -126,9 +135,9 @@ def create_org(body: OrgCreate, user: SessionUser, db: Db):
     org = m.Organization(id=uuid.uuid4(), plan=get_settings().default_plan
                          if get_settings().default_plan in PLANS else "open",
                          **body.model_dump(exclude_none=True))
+    set_tenant(db, org.id)
     db.add(org)
     db.flush()
-    set_tenant(db, org.id)
     owner = None
     for key, (name, permissions) in BUILTIN_ROLES.items():
         role = m.Role(id=uuid.uuid4(), organization_id=org.id, key=key, name=name, builtin=True)
@@ -159,6 +168,8 @@ def update_org(body: OrgUpdate, ctx: OrgCtx):
     if body.version != ctx.org.version:
         raise Conflict("These settings were changed by someone else. Reload and try again.", code="version_conflict")
     data = body.model_dump(exclude_unset=True, exclude={"version"})
+    if data.get("require_mfa") and not ctx.user.totp_enabled_at:
+        raise Invalid("Turn on two-step verification for your own account first", details={"field": "require_mfa"})
     nullable = {"country", "region", "currency", "number_locale", "engineering_standards", "data_retention_days"}
     changes = {}
     for name, value in data.items():
@@ -232,7 +243,9 @@ def members(ctx: OrgCtx):
         .where(m.Membership.organization_id == ctx.org.id, m.Membership.deleted_at.is_(None))
         .order_by(m.User.name)).all()
     return reply([{"id": x.id, "user_id": u.id, "name": u.name, "email": u.email, "role_id": r.id, "role": r.name,
-                   "role_key": r.key, "job_title": x.job_title, "is_active": x.is_active} for x, u, r in rows])
+                   "role_key": r.key, "job_title": x.job_title, "is_active": x.is_active,
+                   "mfa_enabled": u.totp_enabled_at is not None if ctx.can("org.members") else None}
+                  for x, u, r in rows])
 
 
 @router.patch("/orgs/{org_id}/members/{member_id}", tags=["Members"])
@@ -263,6 +276,11 @@ def update_member(member_id: uuid.UUID, body: MemberUpdate, ctx: OrgCtx):
             continue
         changes[name] = [str(getattr(member, name)), str(value)]
         setattr(member, name, value)
+    if data.get("is_active") is False:  # otherwise the tokens would work again if the person is reactivated
+        ended = ctx.db.scalars(update(m.ApiToken).where(
+            m.ApiToken.organization_id == ctx.org.id, m.ApiToken.user_id == member.user_id,
+            m.ApiToken.revoked_at.is_(None)).values(revoked_at=dt.datetime.now(dt.UTC)).returning(m.ApiToken.id)).all()
+        changes["api_tokens_revoked"] = ["0", str(len(ended))]
     ctx.db.flush()
     person = ctx.db.get(m.User, member.user_id)
     ctx.db.add(m.AuditLog(organization_id=ctx.org.id, actor_id=ctx.user.id, action="updated",
@@ -299,9 +317,9 @@ def invite(body: Invite, ctx: OrgCtx):
                        role_id=role.id, token_hash=hashed, expires_at=now + dt.timedelta(days=7))
     ctx.db.add(row)
     link = f"{get_settings().public_url}/invitation#{token}"
-    queue_email(ctx.db, email, f"{ctx.user.name} invited you to {ctx.org.name}"[:200],
-                f"{ctx.user.name} invited you to join {ctx.org.name} on Wanger Build as {role.name}.\n\n"
-                f"Accept the invitation:\n{link}\n\nThe link works for 7 days.")
+    known = ctx.db.scalar(select(m.User.locale).where(m.User.email == email))
+    queue_email(ctx.db, email, *compose("invitation", known or ctx.org.language, actor=ctx.user.name,
+                                        organization=ctx.org.name, role=role.name, link=link))
     ctx.db.flush()
     ctx.db.add(m.AuditLog(organization_id=ctx.org.id, actor_id=ctx.user.id, action="invited",
                           entity_type="invitations", entity_id=row.id, label=email, changes={"role": [None, role.name]}))
@@ -318,6 +336,7 @@ def revoke_invitation(invitation_id: uuid.UUID, ctx: OrgCtx):
     if row is None:
         raise NotFound("Invitation")
     row.revoked_at = dt.datetime.now(dt.UTC)
+    audit_row(ctx, "revoked", row, row.email)
     ctx.db.commit()
 
 
@@ -354,6 +373,7 @@ def create_role(body: RoleIn, ctx: OrgCtx):
     ctx.db.add(role)
     ctx.db.flush()
     _set_permissions(ctx, role, body.permissions)
+    audit_row(ctx, "created", role, role.name, {"permissions": [None, ", ".join(sorted(body.permissions))]})
     ctx.db.commit()
     return reply({"id": role.id}, 201)
 
@@ -369,8 +389,10 @@ def update_role(role_id: uuid.UUID, body: RoleIn, ctx: OrgCtx):
         raise Conflict("Built-in roles cannot be changed. Create a custom role instead.", code="locked")
     if not role_permissions(ctx.db, role.id) <= ctx.permissions:
         raise Forbidden("You cannot change a role with more permissions than your own")
+    before = ", ".join(sorted(role_permissions(ctx.db, role.id)))
     role.name = body.name
     _set_permissions(ctx, role, body.permissions)
+    audit_row(ctx, "updated", role, role.name, {"permissions": [before, ", ".join(sorted(body.permissions))]})
     ctx.db.commit()
     return reply({"id": role.id})
 
@@ -516,6 +538,7 @@ def revoke_api_token(token_id: uuid.UUID, ctx: OrgCtx, user: SessionUser):
     if row is None:
         raise NotFound("API token")
     row.revoked_at = dt.datetime.now(dt.UTC)
+    audit_row(ctx, "revoked", row, row.name)
     ctx.db.commit()
 
 
@@ -558,6 +581,7 @@ def delete_webhook(webhook_id: uuid.UUID, ctx: OrgCtx, user: SessionUser):
     if hook is None:
         raise NotFound("Webhook")
     hook.deleted_at = dt.datetime.now(dt.UTC)
+    audit_row(ctx, "deleted", hook, hook.url[:300])
     ctx.db.commit()
 
 
@@ -565,5 +589,5 @@ def delete_webhook(webhook_id: uuid.UUID, ctx: OrgCtx, user: SessionUser):
 def integration_status(ctx: OrgCtx, request: Request):
     """What is configured on this installation, stated factually."""
     s = get_settings()
-    return reply({"email": bool(s.smtp_host), "storage": s.storage_backend, "ai_provider": s.ai_provider,
+    return reply({"email": bool(s.smtp_host), "storage": s.storage_backend, "antivirus": bool(s.antivirus_host), "ai_provider": s.ai_provider,
                   "openapi": str(request.app.url_path_for("openapi"))})

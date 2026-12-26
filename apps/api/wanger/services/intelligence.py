@@ -20,7 +20,7 @@ from .. import models as m
 from ..core.context import Ctx, visible_project_ids
 from ..core.errors import Invalid
 from ..core.money import ZERO
-from ..core.resource import REGISTRY, fetch, label_of, lines_of
+from ..core.resource import REGISTRY, fetch, had_a_hand_in, label_of, lines_of
 from . import finance, graph, schedule
 from .cpm import Act, Result
 
@@ -394,7 +394,7 @@ def pending_approvals(ctx: Ctx, limit: int = 20) -> list[dict[str, Any]]:
         query = select(res.model).where(res.model.project_id == ctx.project_id, res.model.deleted_at.is_(None),
                                         res.model.status.in_(states)).order_by(res.model.updated_at).limit(limit)
         if ctx.org.separation_of_duties:
-            query = query.where(res.model.created_by_id != ctx.user.id)
+            query = query.where(res.model.created_by_id != ctx.user.id, ~had_a_hand_in(ctx.user.id, res.model.id))
         for obj in ctx.db.scalars(query):
             out.append({"type": res.name, "id": obj.id, "label": label_of(obj), "status": obj.status,
                         "since": obj.updated_at,

@@ -1,20 +1,45 @@
 import datetime as dt
 import uuid
+from typing import Annotated
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import select, update
 
+from ..core import totp
 from ..core.config import get_settings
 from ..core.context import role_permissions
+from ..core.db import set_actor, set_tenant
 from ..core.errors import Conflict, Forbidden, Invalid, NotFound, Unauthenticated
-from ..core.ratelimit import limit
-from ..core.security import check_password_strength, digest, hash_password, new_token, verify_password
-from ..models import AuthToken, Invitation, Membership, Organization, Role, User, UserSession
+from ..core.ratelimit import failed, limit, refuse_after
+from ..core.security import (
+    check_password_strength,
+    decrypt,
+    digest,
+    encrypt,
+    hash_password,
+    new_token,
+    verify_password,
+)
+from ..models import (
+    AuditLog,
+    AuthToken,
+    Invitation,
+    Membership,
+    Organization,
+    Role,
+    SecurityEvent,
+    User,
+    UserSession,
+)
+from ..services.messages import compose
 from ..services.outbound import queue_email
 from .deps import Db, SessionUser, check_csrf, client_ip, reply
 
 router = APIRouter(prefix="/auth", tags=["Account"])
+Locale = Annotated[str, Field(max_length=12, pattern=r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")]
+WINDOW = 900  # seconds over which failures against one account are counted
 
 
 class In(BaseModel):
@@ -25,12 +50,25 @@ class Register(In):
     email: EmailStr
     name: str = Field(min_length=1, max_length=120)
     password: str
-    locale: str = Field("en", max_length=12)
+    locale: Locale = "en"
 
 
 class Login(In):
     email: EmailStr
     password: str
+    code: str | None = Field(None, max_length=20)
+
+
+class Code(In):
+    code: str = Field(max_length=20)
+
+
+class PasswordOnly(In):
+    password: str = Field(max_length=200)
+
+
+class PasswordAndCode(PasswordOnly, Code):
+    pass
 
 
 class EmailOnly(In):
@@ -47,9 +85,16 @@ class Reset(TokenOnly):
 
 class Profile(In):
     name: str | None = Field(None, min_length=1, max_length=120)
-    locale: str | None = Field(None, max_length=12)
+    locale: Locale | None = None
     timezone: str | None = Field(None, max_length=64)
     preferences: dict | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, v: str | None) -> str | None:
+        if v and v not in available_timezones():
+            raise ValueError("unknown time zone")
+        return v
 
 
 class ChangePassword(In):
@@ -62,6 +107,49 @@ def _throttle(request: Request, email: str = "") -> None:
     limit(f"auth-ip:{client_ip(request)}", top * 3)
     if email:
         limit(f"auth:{client_ip(request)}:{email.lower()}", top)
+
+
+def _event(db: Db, user: User, kind: str, request: Request) -> None:
+    db.add(SecurityEvent(user_id=user.id, kind=kind, ip=client_ip(request),
+                         user_agent=(request.headers.get("user-agent") or "")[:300]))
+
+
+def _tell(db: Db, user: User, kind: str) -> None:
+    """Warn the account's owner about a change that an intruder would also make."""
+    queue_email(db, user.email, *compose(kind, user.locale, name=user.name,
+                                         link=f"{get_settings().public_url}/forgot-password"))
+
+
+def _end_sessions(db: Db, user: User, keep: uuid.UUID | None = None) -> None:
+    query = update(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+    if keep:
+        query = query.where(UserSession.id != keep)
+    db.execute(query.values(revoked_at=dt.datetime.now(dt.UTC)))
+
+
+def _refuse_guessing(db: Db, user: User | None, email: str, request: Request) -> str:
+    """Limit failures against one account from many addresses, without letting a stranger lock its owner out."""
+    key = f"auth-account:{email.lower()}"
+    known = user and db.scalar(select(UserSession.id).where(
+        UserSession.user_id == user.id, UserSession.ip == client_ip(request)).limit(1))
+    if not known:
+        refuse_after(key, get_settings().auth_failures_per_account, WINDOW)
+    return key
+
+
+def _second_factor(db: Db, user: User, code: str) -> str | None:
+    """Accept an authenticator code or a recovery code once. Returns what was used."""
+    db.refresh(user, with_for_update={"key_share": True})
+    code = code.strip().lower().replace(" ", "")
+    if code.isdigit() and user.totp_secret:
+        step = totp.matching_step(decrypt(user.totp_secret), code, user.totp_last_step)
+        if step:
+            user.totp_last_step = step
+            return "code"
+    elif (hashed := digest(code)) in user.recovery_codes:
+        user.recovery_codes = [c for c in user.recovery_codes if c != hashed]
+        return "recovery_code"
+    return None
 
 
 def _start_session(db: Db, user: User, request: Request, response: Response) -> None:
@@ -97,11 +185,11 @@ def _redeem(db: Db, token: str, purpose: str) -> User:
 
 def _send_verification(db: Db, user: User) -> None:
     link = f"{get_settings().public_url}/verify-email#{_issue(db, user, 'verify_email', 48)}"
-    queue_email(db, user.email, "Confirm your e-mail address",
-                f"Hello {user.name},\n\nConfirm your address for Wanger Build:\n{link}\n\nThe link works for 48 hours.")
+    queue_email(db, user.email, *compose("verify", user.locale, name=user.name, link=link))
 
 
 def me_payload(db: Db, user: User) -> dict:
+    set_actor(db, user_id=user.id)
     rows = db.execute(
         select(Organization, Role).join(Membership, Membership.organization_id == Organization.id)
         .join(Role, Role.id == Membership.role_id)
@@ -110,7 +198,8 @@ def me_payload(db: Db, user: User) -> dict:
     return {
         "user": {"id": user.id, "email": user.email, "name": user.name, "locale": user.locale,
                  "timezone": user.timezone, "preferences": user.preferences,
-                 "email_verified": user.email_verified_at is not None},
+                 "email_verified": user.email_verified_at is not None, "mfa_enabled": user.totp_enabled_at is not None,
+                 "recovery_codes_left": len(user.recovery_codes)},
         "organizations": [{"id": o.id, "name": o.name, "role": r.key, "role_name": r.name} for o, r in rows]}
 
 
@@ -137,8 +226,25 @@ def login(body: Login, request: Request, response: Response, db: Db):
     check_csrf(request)
     _throttle(request, body.email)
     user = db.scalar(select(User).where(User.email == body.email.lower()))
+    account = _refuse_guessing(db, user, body.email, request)
     if not verify_password(body.password, user.password_hash if user else None) or not user or not user.is_active:
+        failed(account, WINDOW)
+        if user:
+            _event(db, user, "sign_in_failed", request)
+            db.commit()
         raise Unauthenticated("The e-mail or password is not correct", code="bad_credentials")
+    if user.totp_enabled_at:
+        if not body.code:
+            raise Unauthenticated("Enter the code from your authenticator app", code="mfa_required")
+        used = _second_factor(db, user, body.code)
+        if not used:
+            failed(account, WINDOW)
+            _event(db, user, "code_failed", request)
+            db.commit()
+            raise Unauthenticated("That code is not correct or was already used", code="bad_code")
+        if used == "recovery_code":
+            _event(db, user, "recovery_code_used", request)
+    _event(db, user, "signed_in", request)
     _start_session(db, user, request, response)
     db.commit()
     return me_payload(db, user)
@@ -175,9 +281,9 @@ def change_password(body: ChangePassword, request: Request, user: SessionUser, d
         raise Forbidden("The current password is not correct", code="bad_credentials")
     check_password_strength(body.new_password, user.email, user.name)
     user.password_hash = hash_password(body.new_password)
-    db.execute(update(UserSession).where(
-        UserSession.user_id == user.id, UserSession.id != request.state.session_id, UserSession.revoked_at.is_(None)
-    ).values(revoked_at=dt.datetime.now(dt.UTC)))
+    _end_sessions(db, user, keep=request.state.session_id)
+    _event(db, user, "password_changed", request)
+    _tell(db, user, "password_changed")
     db.commit()
 
 
@@ -189,9 +295,8 @@ def forgot_password(body: EmailOnly, request: Request, db: Db):
     user = db.scalar(select(User).where(User.email == body.email.lower(), User.is_active))
     if user:
         link = f"{get_settings().public_url}/reset-password#{_issue(db, user, 'reset_password', 1)}"
-        queue_email(db, user.email, "Reset your password",
-                    f"Hello {user.name},\n\nChoose a new password:\n{link}\n\nThe link works for one hour. "
-                    "If you did not ask for this, ignore this message.")
+        queue_email(db, user.email, *compose("reset", user.locale, name=user.name, link=link))
+        _event(db, user, "reset_requested", request)
         db.commit()
     return {"message": "If that address has an account, a reset link is on its way."}
 
@@ -204,8 +309,9 @@ def reset_password(body: Reset, request: Request, db: Db):
     check_password_strength(body.password, user.email, user.name)
     user.password_hash = hash_password(body.password)
     user.email_verified_at = user.email_verified_at or dt.datetime.now(dt.UTC)
-    db.execute(update(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
-               .values(revoked_at=dt.datetime.now(dt.UTC)))
+    _end_sessions(db, user)
+    _event(db, user, "password_reset", request)
+    _tell(db, user, "password_changed")
     db.commit()
 
 
@@ -224,6 +330,81 @@ def resend_verification(request: Request, user: SessionUser, db: Db):
         _send_verification(db, user)
         db.commit()
     return {"message": "A new link is on its way."}
+
+
+def _confirm(db: Db, user: User, body: PasswordAndCode, request: Request) -> None:
+    _throttle(request, user.email)
+    if not user.totp_enabled_at:
+        raise Conflict("Two-step verification is not on", code="invalid_state")
+    if not verify_password(body.password, user.password_hash):
+        raise Forbidden("The current password is not correct", code="bad_credentials")
+    if not _second_factor(db, user, body.code):
+        _event(db, user, "code_failed", request)
+        db.commit()
+        raise Forbidden("That code is not correct or was already used", code="bad_code")
+
+
+def _issue_recovery_codes(user: User) -> dict:
+    codes = totp.new_recovery_codes()
+    user.recovery_codes = [digest(c) for c in codes]
+    return {"recovery_codes": codes}
+
+
+@router.post("/mfa/setup")
+def mfa_setup(body: PasswordOnly, request: Request, user: SessionUser, db: Db):
+    """Create a secret to add to an authenticator app. Nothing changes until a code confirms it."""
+    _throttle(request, user.email)
+    if not verify_password(body.password, user.password_hash):
+        raise Forbidden("The current password is not correct", code="bad_credentials")
+    if user.totp_enabled_at:
+        raise Conflict("Two-step verification is already on", code="invalid_state")
+    secret = totp.new_secret()
+    user.totp_secret, user.totp_last_step = encrypt(secret), 0
+    db.commit()
+    link = totp.uri(secret, user.email)
+    return {"secret": secret, "uri": link, "qr": totp.qr(link)}
+
+
+@router.post("/mfa/enable")
+def mfa_enable(body: Code, request: Request, user: SessionUser, db: Db):
+    _throttle(request, user.email)
+    if user.totp_enabled_at or not user.totp_secret:
+        raise Conflict("Start the set-up again", code="invalid_state")
+    if _second_factor(db, user, body.code) != "code":
+        raise Invalid("That code is not correct or was already used", code="bad_code", details={"field": "code"})
+    user.totp_enabled_at = dt.datetime.now(dt.UTC)
+    codes = _issue_recovery_codes(user)
+    _end_sessions(db, user, keep=request.state.session_id)  # they were opened with a password alone
+    _event(db, user, "mfa_enabled", request)
+    _tell(db, user, "mfa_enabled")
+    db.commit()
+    return codes
+
+
+@router.post("/mfa/disable", status_code=204)
+def mfa_disable(body: PasswordAndCode, request: Request, user: SessionUser, db: Db):
+    _confirm(db, user, body, request)
+    user.totp_secret, user.totp_enabled_at, user.recovery_codes = None, None, []
+    _event(db, user, "mfa_disabled", request)
+    _tell(db, user, "mfa_disabled")
+    db.commit()
+
+
+@router.post("/mfa/recovery-codes")
+def mfa_recovery_codes(body: PasswordAndCode, request: Request, user: SessionUser, db: Db):
+    """Replace all recovery codes. The old ones stop working."""
+    _confirm(db, user, body, request)
+    codes = _issue_recovery_codes(user)
+    _event(db, user, "recovery_codes_replaced", request)
+    db.commit()
+    return codes
+
+
+@router.get("/events")
+def security_events(user: SessionUser, db: Db):
+    return [{"id": e.id, "kind": e.kind, "ip": e.ip, "user_agent": e.user_agent, "created_at": e.created_at}
+            for e in db.scalars(select(SecurityEvent).where(SecurityEvent.user_id == user.id)
+                                .order_by(SecurityEvent.created_at.desc()).limit(30))]
 
 
 @router.get("/sessions")
@@ -246,9 +427,11 @@ def revoke_session(session_id: uuid.UUID, user: SessionUser, db: Db):
 
 
 def _invitation(db: Db, token: str) -> Invitation:
-    row = db.scalar(select(Invitation).where(Invitation.token_hash == digest(token)))
+    set_actor(db, token_hash=digest(token))
+    row = db.scalar(select(Invitation).where(Invitation.token_hash == digest(token)).with_for_update(key_share=True))
     if row is None or row.revoked_at or row.accepted_at or row.expires_at < dt.datetime.now(dt.UTC):
         raise Invalid("This invitation has expired or was already used. Ask for a new one.", code="token_invalid")
+    set_tenant(db, row.organization_id)  # the token proves the right to see and join this one
     return row
 
 
@@ -276,5 +459,8 @@ def accept_invitation(body: TokenOnly, user: SessionUser, db: Db):
         db.add(member)
     member.role_id, member.is_active, member.deleted_at = row.role_id, True, None
     row.accepted_at = dt.datetime.now(dt.UTC)
+    db.flush()
+    db.add(AuditLog(organization_id=row.organization_id, actor_id=user.id, action="joined", entity_type="memberships",
+                    entity_id=member.id, label=user.name, changes={"role_id": [None, str(row.role_id)]}))
     db.commit()
     return reply({"organization_id": row.organization_id, "permissions": sorted(role_permissions(db, row.role_id))})

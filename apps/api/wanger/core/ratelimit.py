@@ -29,6 +29,11 @@ class MemoryCounter:
             return count
 
 
+    def peek(self, key: str, window: int) -> int:
+        slot, count = self._data.get(key, (0, 0))
+        return count if slot == int(time.time() // window) else 0
+
+
 class RedisCounter:
     def __init__(self, url: str) -> None:
         self._redis = redis.Redis.from_url(url, socket_timeout=0.5)
@@ -46,6 +51,13 @@ class RedisCounter:
             return self._fallback.hit(key, window)
 
 
+    def peek(self, key: str, window: int) -> int:
+        try:
+            return int(self._redis.get(f"rl:{key}:{int(time.time() // window)}") or 0)
+        except redis.RedisError:
+            return self._fallback.peek(key, window)
+
+
 @lru_cache
 def counter() -> MemoryCounter | RedisCounter:
     url = get_settings().redis_url
@@ -55,3 +67,14 @@ def counter() -> MemoryCounter | RedisCounter:
 def limit(key: str, maximum: int, window: int = 60) -> None:
     if get_settings().rate_limit_enabled and counter().hit(key, window) > maximum:
         raise TooManyRequests("Too many requests. Wait a moment and try again.", details={"retry_after": window})
+
+
+def refuse_after(key: str, failures: int, window: int) -> None:
+    """Refuse once ``failures`` were recorded with :func:`failed`. Looking does not count."""
+    if get_settings().rate_limit_enabled and counter().peek(key, window) >= failures:
+        raise TooManyRequests("Too many requests. Wait a moment and try again.", details={"retry_after": window})
+
+
+def failed(key: str, window: int) -> None:
+    if get_settings().rate_limit_enabled:
+        counter().hit(key, window)

@@ -223,6 +223,32 @@ def test_separation_of_duties(world):
     world.owner.act("expenses", e["id"], "approve")
 
 
+def test_editing_a_colleagues_draft_does_not_allow_approving_it(world):
+    org = world.owner.o("GET")
+    world.owner.o("PATCH", "", {"version": org["version"], "separation_of_duties": True})
+    pm, other = world.join("project_manager"), world.join("project_manager")
+    e = pm.new("expenses", description="x", expense_date="2026-03-02", amount="10", currency="EUR")
+    e = other.p("PATCH", f"/expenses/{e['id']}", {"version": e["version"], "amount": "9000"})["record"]
+    pm.act("expenses", e["id"], "submit")
+    assert other.act("expenses", e["id"], "approve", expect=403)["error"]["code"] == "separation_of_duties"
+    assert not [x for x in other.p("GET", "/overview")["approvals"] if x["id"] == e["id"]]
+    assert [x for x in world.owner.p("GET", "/overview")["approvals"] if x["id"] == e["id"]]
+
+
+def test_the_approver_of_an_invoice_cannot_also_pay_it(world):
+    org = world.owner.o("GET")
+    world.owner.o("PATCH", "", {"version": org["version"], "separation_of_duties": True})
+    pm, clerk = world.join("project_manager"), world.join("project_manager")
+    supplier = pm.new_org("suppliers", name="S")["id"]
+    inv = pm.new("invoices", supplier_id=supplier, invoice_date="2026-03-02", currency="EUR",
+                 lines=[{"description": "x", "amount": "100"}])
+    pm.act("invoices", inv["id"], "submit")
+    clerk.act("invoices", inv["id"], "approve")
+    pay = {"invoice_id": inv["id"], "paid_on": "2026-03-03", "amount": "100", "method": "transfer"}
+    assert clerk.new("payments", 403, **pay)["error"]["code"] == "separation_of_duties"
+    world.owner.new("payments", **pay)
+
+
 def test_every_register_requires_its_read_permission(world):
     nobody = world.owner.o("POST", "/roles", {"name": "Nothing", "permissions": ["project.read"]}, 201)["id"]
     person = world.join("viewer")

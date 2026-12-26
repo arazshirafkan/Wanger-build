@@ -28,8 +28,10 @@ def _factory() -> sessionmaker[Session]:
 
 def _apply(session: Session, connection) -> None:
     connection.execute(
-        text("select set_config('app.org_id', :org, true), set_config('app.system', :sys, true)"),
-        {"org": str(session.info.get("org_id") or ""), "sys": "on" if session.info.get("system") else "off"},
+        text("select set_config('app.org_id', :org, true), set_config('app.system', :sys, true), "
+             "set_config('app.user_id', :user, true), set_config('app.token_hash', :token, true)"),
+        {"org": str(session.info.get("org_id") or ""), "sys": "on" if session.info.get("system") else "off",
+         "user": str(session.info.get("user_id") or ""), "token": session.info.get("token_hash") or ""},
     )
 
 
@@ -42,6 +44,13 @@ def _after_begin(session: Session, transaction, connection) -> None:
 def set_tenant(session: Session, org_id: uuid.UUID | None) -> None:
     session.info["org_id"] = org_id
     session.info.pop("system", None)
+    if session.in_transaction():
+        _apply(session, session.connection())
+
+
+def set_actor(session: Session, *, user_id: uuid.UUID | None = None, token_hash: str | None = None) -> None:
+    """Before an organization is known: whose memberships, or which invitation or API token, may be read."""
+    session.info.update(user_id=user_id or session.info.get("user_id"), token_hash=token_hash)
     if session.in_transaction():
         _apply(session, session.connection())
 

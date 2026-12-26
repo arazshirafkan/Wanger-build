@@ -14,6 +14,7 @@ from typing import IO, Any, Protocol
 import boto3
 from botocore.config import Config
 
+from .antivirus import scan
 from .config import get_settings
 from .errors import Invalid, NotFound
 
@@ -156,6 +157,7 @@ def receive(source: IO[bytes], file_name: str, prefix: str) -> Stored:
         raise Invalid(f"The file does not look like a .{extension} file", code="file_type")
     if not magic and b"\x00" in head:
         raise Invalid(f"The file does not look like a .{extension} text file", code="file_type")
+    scan(temp, sha.hexdigest())
     key = f"{prefix}/{uuid.uuid4().hex}.{extension}"
     temp.seek(0)
     # boto3 closes what it uploads, so hand it a wrapper that ignores close().

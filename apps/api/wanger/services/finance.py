@@ -9,10 +9,11 @@ from typing import Any
 from sqlalchemy import case, func, inspect, select
 
 from ..core.context import Ctx
-from ..core.errors import Conflict, Invalid
+from ..core.errors import Conflict, Forbidden, Invalid
 from ..core.money import ZERO, percent_of, round_money
 from ..core.resource import REGISTRY, lines_of, next_number, record
 from ..models import (
+    AuditLog,
     Budget,
     BudgetLine,
     BudgetRevision,
@@ -256,6 +257,10 @@ def record_payment(ctx: Ctx, pay: Payment, _lines: dict, is_new: bool) -> None:
         return
     if inv.status != "approved":
         raise Conflict("Only an approved invoice can be paid", code="invalid_state")
+    if ctx.org.separation_of_duties and ctx.db.scalar(select(AuditLog.id).where(
+            AuditLog.entity_id == inv.id, AuditLog.action == "approve", AuditLog.actor_id == ctx.user.id).limit(1)):
+        raise Forbidden("Separation of duties is on: someone other than the approver of the invoice must record the "
+                        "payment", code="separation_of_duties")
     if pay.amount <= 0:
         raise Invalid("The payment must be greater than zero")
     if pay.amount != rnd(ctx, pay.amount, inv.currency):

@@ -514,7 +514,7 @@ def test_rfi_answer_flow(world):
 def test_health_and_security_headers(world):
     r = world.owner.call("GET", "/health")
     assert r["status"] == "ok"
-    assert world.owner.call("GET", "/ready")["schema"] == "0002"
+    assert world.owner.call("GET", "/ready")["schema"] == "0003"
     h = world.owner.http.get("/api/v1/health").headers
     assert h["x-content-type-options"] == "nosniff" and h["x-request-id"]
 

@@ -385,8 +385,16 @@ def _editable(res: Resource, state: str | None) -> bool:
     return res.editable is None or state in res.editable
 
 
+def had_a_hand_in(user_id: uuid.UUID, record_id: Any) -> Any:
+    """Condition: the user changed or submitted this record, so approving it would be approving their own work."""
+    return select(AuditLog.id).where(AuditLog.entity_id == record_id, AuditLog.actor_id == user_id,
+                                     AuditLog.action.in_(("updated", "submit"))).exists()
+
+
 def _sod_blocked(ctx: Ctx, t: Transition, obj: Any) -> bool:
-    return t.is_decision and ctx.org.separation_of_duties and obj.created_by_id == ctx.user.id
+    if not t.is_decision or not ctx.org.separation_of_duties:
+        return False
+    return obj.created_by_id == ctx.user.id or bool(ctx.db.scalar(select(had_a_hand_in(ctx.user.id, obj.id))))
 
 
 def check_references(ctx: Ctx, obj: Any, names: Iterable[str] | None = None) -> None:

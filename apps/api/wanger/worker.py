@@ -1,0 +1,65 @@
+"""Background worker: ``python -m wanger.worker``. Safe to run several at once (rows are claimed with SKIP LOCKED)."""
+
+import datetime as dt
+import logging
+import signal
+import threading
+
+from sqlalchemy import delete, or_, select
+
+from .core.db import new_session, set_system
+from .core.logs import configure_logging
+from .models import AuthToken, Notification, Organization, SyncOperation, UserSession
+from .services.outbound import send_emails, send_webhooks
+
+log = logging.getLogger("wanger.worker")
+
+
+def clean_up() -> None:
+    """Remove expired credentials, and apply each organization's optional retention period to transient data."""
+    now = dt.datetime.now(dt.UTC)
+    with new_session() as db:
+        set_system(db)
+        month = now - dt.timedelta(days=30)
+        db.execute(delete(UserSession).where(or_(UserSession.expires_at < month, UserSession.revoked_at < month)))
+        db.execute(delete(AuthToken).where(AuthToken.expires_at < month))
+        for org_id, days in db.execute(select(Organization.id, Organization.data_retention_days).where(
+                Organization.data_retention_days.is_not(None))).all():
+            cutoff = now - dt.timedelta(days=days)
+            db.execute(delete(Notification).where(Notification.organization_id == org_id,
+                                                  Notification.created_at < cutoff))
+            db.execute(delete(SyncOperation).where(SyncOperation.organization_id == org_id,
+                                                   SyncOperation.created_at < cutoff))
+        db.commit()
+
+
+def tick() -> int:
+    done = 0
+    for job in (send_webhooks, send_emails):
+        with new_session() as db:
+            set_system(db)
+            try:
+                done += job(db)
+            except Exception:
+                db.rollback()
+                log.exception("job failed", extra={"job": job.__name__})
+    return done
+
+
+def main() -> None:
+    configure_logging()
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    log.info("worker started")
+    last_clean = dt.datetime.min.replace(tzinfo=dt.UTC)
+    while not stop.is_set():
+        if dt.datetime.now(dt.UTC) - last_clean > dt.timedelta(hours=6):
+            clean_up()
+            last_clean = dt.datetime.now(dt.UTC)
+        stop.wait(0.2 if tick() else 3)
+    log.info("worker stopped")
+
+
+if __name__ == "__main__":
+    main()

@@ -14,8 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Wanger Build
+node_modules/
+apps/web/dist/
+apps/web/dev-dist/
+*.tsbuildinfo
+.data/
+playwright-report/
+test-results/
+coverage/
+!.env.example

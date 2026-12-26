@@ -1,0 +1,175 @@
+"""CSV, XLSX and PDF export, and BoQ import."""
+
+import csv
+import io
+from collections.abc import Iterable, Sequence
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import IO, Any
+
+from fpdf import FPDF
+from fpdf.fonts import FontFace
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from ..core.errors import Invalid
+from ..core.storage import guard_zip
+from ..core.units import UNIT_CODES
+
+FONTS = Path(__file__).parent.parent / "assets"
+TYPES = {"csv": "text/csv; charset=utf-8", "pdf": "application/pdf",
+         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+
+def _safe(value: Any) -> Any:
+    """Stop spreadsheet programs from running text that starts like a formula."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def to_csv(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> bytes:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow(["" if v is None else f"{v:f}" if isinstance(v, Decimal) else _safe(v) for v in row])
+    return out.getvalue().encode("utf-8-sig")
+
+
+def to_xlsx(title: str, header: Sequence[str], rows: Iterable[Sequence[Any]], notes: Sequence[str] = ()) -> bytes:
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.title = "".join(c for c in title if c not in r"[]:*?/\ ")[:31] or "Export"
+    sheet.append(list(header))
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16324F")
+    widths = [len(str(h)) for h in header]
+    for row in rows:
+        sheet.append([_safe(v) for v in row])
+        for i, v in enumerate(row):
+            widths[i] = min(60, max(widths[i], len(str(v or ""))))
+            if isinstance(v, Decimal):
+                sheet.cell(sheet.max_row, i + 1).number_format = "#,##0.00####"
+    for i, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(i)].width = width + 3
+    sheet.freeze_panes = "A2"
+    for note in notes:
+        sheet.append([])
+        sheet.append([_safe(note)])
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def _rtl(text: str) -> bool:
+    return any("\u0590" <= c <= "\u08ff" for c in text)
+
+
+def _number(value: Decimal) -> str:
+    """Two decimals, or as many as the value really has: a printed figure is never silently rounded."""
+    return f"{value:,.2f}" if value == round(value, 2) else f"{value.normalize():,f}"
+
+
+def to_pdf(title: str, subtitle: str, header: Sequence[str], rows: Iterable[Sequence[Any]],
+           widths: Sequence[int], notes: Sequence[str] = ()) -> bytes:
+    """Landscape table. Text is shaped with HarfBuzz, so Persian and Arabic join and order correctly."""
+    pdf = FPDF(orientation="L", format="A4")
+    pdf.add_font("V", "", str(FONTS / "Vazirmatn-Regular.ttf"))
+    pdf.add_font("V", "B", str(FONTS / "Vazirmatn-Bold.ttf"))
+    pdf.set_text_shaping(True)
+    pdf.set_auto_page_break(True, 14)
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.set_font("V", "B", 15)
+    pdf.cell(0, 8, title, new_x="LMARGIN", new_y="NEXT", align="R" if _rtl(title) else "L")
+    pdf.set_font("V", "", 9)
+    pdf.set_text_color(90, 100, 110)
+    pdf.multi_cell(0, 5, subtitle, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+    pdf.set_text_color(20, 24, 28)
+    pdf.set_font("V", "", 8)
+    head = FontFace(emphasis="BOLD", color=(255, 255, 255), fill_color=(22, 50, 79))
+    with pdf.table(col_widths=tuple(widths), headings_style=head, line_height=5, borders_layout="HORIZONTAL_LINES",
+                   text_align="LEFT") as table:
+        table.row([str(h) for h in header])
+        for row in rows:
+            line = table.row()
+            for v in row:
+                shown = "" if v is None else _number(v) if isinstance(v, Decimal) else str(v)
+                line.cell(shown, align="R" if isinstance(v, Decimal) or _rtl(shown) else "L")
+    pdf.ln(3)
+    for note in notes:
+        pdf.multi_cell(0, 5, note, new_x="LMARGIN", new_y="NEXT", align="R" if _rtl(note) else "L")
+    return bytes(pdf.output())
+
+
+def render(kind: str, title: str, subtitle: str, header: Sequence[str], rows: Sequence[Sequence[Any]],
+           widths: Sequence[int], notes: Sequence[str] = ()) -> bytes:
+    if kind == "csv":
+        return to_csv(header, rows)
+    if kind == "xlsx":
+        return to_xlsx(title, header, rows, notes)
+    if kind == "pdf":
+        return to_pdf(title, subtitle, header, rows, widths, notes)
+    raise Invalid("Choose csv, xlsx or pdf")
+
+
+IMPORT_COLUMNS = {"section", "code", "description", "unit", "quantity", "waste_percent", "material_rate",
+                  "labour_rate", "equipment_rate", "other_rate"}
+_NUMERIC = IMPORT_COLUMNS - {"section", "code", "description", "unit"}
+MAX_ROWS = 5000
+
+
+def read_boq(file: IO[bytes], name: str) -> list[dict[str, Any]]:
+    """Parse a BoQ table. The first row must name the columns; every problem is reported with its row number."""
+    if name.lower().endswith(".xlsx"):
+        guard_zip(file)
+        file.seek(0)
+        try:
+            sheet = load_workbook(file, read_only=True, data_only=True).active
+        except Exception:
+            raise Invalid("The workbook could not be read") from None
+        table: list[tuple[Any, ...]] = [tuple(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 1)]  # type: ignore[union-attr]
+    elif name.lower().endswith(".csv"):
+        try:
+            content = file.read(20 * 1024 * 1024).decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise Invalid("Save the CSV file as UTF-8 and try again") from None
+        table = [tuple(r) for r in csv.reader(io.StringIO(content))][: MAX_ROWS + 1]
+    else:
+        raise Invalid("Upload a .csv or .xlsx file")
+    if len(table) < 2:
+        raise Invalid("The file has no data rows")
+    header = [str(h or "").strip().lower().replace(" ", "_") for h in table[0]]
+    missing = {"code", "description", "unit", "quantity"} - set(header)
+    if missing:
+        raise Invalid(f"The first row is missing these columns: {', '.join(sorted(missing))}",
+                      details={"accepted": sorted(IMPORT_COLUMNS)})
+    rows, errors = [], []
+    for number, raw in enumerate(table[1:], 2):
+        cells = {h: v for h, v in zip(header, raw, strict=False) if h in IMPORT_COLUMNS and v not in (None, "")}
+        if not cells:
+            continue
+        row: dict[str, Any] = {}
+        for key, value in cells.items():
+            if key in _NUMERIC:
+                try:
+                    row[key] = Decimal(str(value).replace(",", "").strip())
+                    row[key] = round(row[key], 6 if key == "quantity" else 4)
+                except InvalidOperation:
+                    errors.append({"row": number, "message": f"{key}: {value!r} is not a number"})
+            else:
+                row[key] = str(value).strip()
+        if row.get("unit") and row["unit"] not in UNIT_CODES:
+            errors.append({"row": number, "message": f"unit: {row['unit']!r} is not a known unit code"})
+        for key in ("code", "description", "unit"):
+            if not row.get(key):
+                errors.append({"row": number, "message": f"{key} is empty"})
+        rows.append(row)
+    if errors:
+        raise Invalid(f"{len(errors)} problems were found. Nothing was imported.", details={"rows": errors[:50]})
+    return rows

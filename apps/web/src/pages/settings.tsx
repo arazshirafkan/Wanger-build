@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { DateInput, Combobox } from "@/components/inputs";
 import { RecordView } from "@/components/record";
-import { Button, Confirm, Dialog, errorText, Failed, Field, IconButton, Loading, Notice, Panel, Select, Status, Tabs, TitleBlock, toast } from "@/components/ui";
+import { Button, Confirm, Dialog, errorText, Failed, Field, IconButton, Loading, Notice, Panel, Select, Status, Tabs, TitleBlock, toast, Scroll } from "@/components/ui";
 import { api, BASE, del, get, patch, post, put, type Rec } from "@/lib/api";
 import { date, dateTime, number, today } from "@/lib/format";
 import { LANGUAGES, words } from "@/lib/i18n";
@@ -108,7 +108,7 @@ function RoleDialog({ role, readOnly, onClose }: { role: Rec; readOnly: boolean;
   return (
     <Dialog wide open onClose={onClose} title={role.id ? t(role.name) : t("New role")} description={role.builtin ? t("Built-in roles are fixed. Create a custom role to change permissions.") : undefined} footer={!readOnly && <><Button onClick={onClose}>{t("Cancel")}</Button><Button kind="primary" disabled={!name.trim()} onClick={() => void submit()}>{t("Save role")}</Button></>}>
       {!readOnly && <Field label={t("Name")} required className="mb-4">{(p) => <input {...p} className="field" value={name} onChange={(e) => setName(e.target.value)} />}</Field>}
-      <div className="overflow-x-auto"><table className="w-full"><thead><tr className="border-b border-ink"><th className="cap py-2 text-start">{t("Area")}</th>{actions.map((a) => <th key={a} className="cap px-2">{t(words(a))}</th>)}</tr></thead><tbody>{areas.map(([area, own]) => <tr key={area} className="border-b"><th scope="row" className="py-2 text-start font-normal">{t(words(area))}</th>{actions.map((a) => { const p = `${area}.${a}`; return <td key={a} className="px-2 text-center">{own.includes(a) && <input type="checkbox" className="size-4 accent-blue" aria-label={`${t(words(area))}: ${t(words(a))}`} disabled={readOnly || !w.can(p)} checked={chosen.has(p)} onChange={(e) => { const n = new Set(chosen); if (e.target.checked) n.add(p); else n.delete(p); setChosen(n); }} />}</td>; })}</tr>)}</tbody></table></div>
+      <Scroll><table className="w-full"><thead><tr className="border-b border-ink"><th className="cap py-2 text-start">{t("Area")}</th>{actions.map((a) => <th key={a} className="cap px-2">{t(words(a))}</th>)}</tr></thead><tbody>{areas.map(([area, own]) => <tr key={area} className="border-b"><th scope="row" className="py-2 text-start font-normal">{t(words(area))}</th>{actions.map((a) => { const p = `${area}.${a}`; return <td key={a} className="px-2 text-center">{own.includes(a) && <input type="checkbox" className="size-4 accent-blue" aria-label={`${t(words(area))}: ${t(words(a))}`} disabled={readOnly || !w.can(p)} checked={chosen.has(p)} onChange={(e) => { const n = new Set(chosen); if (e.target.checked) n.add(p); else n.delete(p); setChosen(n); }} />}</td>; })}</tr>)}</tbody></table></Scroll>
       {error !== null && <Notice tone="bad" className="mt-3">{errorText(error, t)}</Notice>}
     </Dialog>
   );

@@ -5,7 +5,7 @@ import { init, use as register } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Panel } from "./ui";
+import { Button, Panel, Scroll } from "./ui";
 
 register([BarChart, GridComponent, LegendComponent, TooltipComponent, AriaComponent, CanvasRenderer]);
 export const SERIES = ["#1f5f99", "#c26a12", "#7a5aa8"];
@@ -42,8 +42,8 @@ export default function Bars({ title, labels, series, format, horizontal, note }
     <Panel title={title} action={<Button kind="quiet" size="sm" aria-pressed={table} onClick={() => setTable(!table)}>{table ? t("Show chart") : t("Show table")}</Button>}>
       <div className="p-4">
         {table ? (
-          <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className="cap border-b border-ink py-1.5 text-start">{t("Item")}</th>{series.map((s) => <th key={s.name} className="cap border-b border-ink px-2 text-end">{s.name}</th>)}</tr></thead>
-            <tbody>{labels.map((l, i) => <tr key={i} className="border-b"><th scope="row" className="py-1.5 text-start font-normal"><bdi>{l}</bdi></th>{series.map((s) => <td key={s.name} className="num px-2 text-end">{format(s.values[i])}</td>)}</tr>)}</tbody></table></div>
+          <Scroll><table className="w-full"><thead><tr><th className="cap border-b border-ink py-1.5 text-start">{t("Item")}</th>{series.map((s) => <th key={s.name} className="cap border-b border-ink px-2 text-end">{s.name}</th>)}</tr></thead>
+            <tbody>{labels.map((l, i) => <tr key={i} className="border-b"><th scope="row" className="py-1.5 text-start font-normal"><bdi>{l}</bdi></th>{series.map((s) => <td key={s.name} className="num px-2 text-end">{format(s.values[i])}</td>)}</tr>)}</tbody></table></Scroll>
         ) : <div ref={box} style={{ height }} role="img" aria-label={title} />}
         {note && <p className="mt-3 text-[13px] text-soft">{note}</p>}
       </div>

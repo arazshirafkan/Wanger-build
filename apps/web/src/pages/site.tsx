@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { RecordForm } from "@/components/form";
-import { Button, Dialog, Empty, Loading, Notice, Panel, Status, TitleBlock } from "@/components/ui";
+import { Button, Dialog, Empty, Loading, Notice, Panel, Status, TitleBlock, Scroll } from "@/components/ui";
 import { get, type Page as List, type Rec } from "@/lib/api";
 import { date, dateTime, fileSize, number, percent, today } from "@/lib/format";
 import { words } from "@/lib/i18n";
@@ -72,7 +72,7 @@ function Decision({ op }: { op: QueuedOp }) {
     <li className="px-4 py-4">
       <p className="font-medium"><bdi>{op.label}</bdi></p>
       <p className={conflict ? "text-warn" : "text-bad"}>{conflict ? t("Someone changed this record while you were offline.") : t("The server did not accept this change: {{reason}}", { reason: t(op.error ?? "") })}</p>
-      {conflict && op.server && Object.keys(op.payload).length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full"><thead><tr className="border-b border-ink"><th className="cap py-1.5 text-start">{t("Field")}</th><th className="cap px-3 text-start">{t("On the server")}</th><th className="cap text-start">{t("Your change")}</th></tr></thead><tbody>{Object.entries(op.payload).filter(([k]) => k !== "id").map(([k, v]) => <tr key={k} className="border-b"><td className="py-2">{t(words(fields.find((f) => f.name === k)?.name ?? k))}</td><td className="px-3"><bdi>{show(op.server![k])}</bdi></td><td className="font-medium"><bdi>{show(v)}</bdi></td></tr>)}</tbody></table></div>}
+      {conflict && op.server && Object.keys(op.payload).length > 0 && <Scroll className="mt-3"><table className="w-full"><thead><tr className="border-b border-ink"><th className="cap py-1.5 text-start">{t("Field")}</th><th className="cap px-3 text-start">{t("On the server")}</th><th className="cap text-start">{t("Your change")}</th></tr></thead><tbody>{Object.entries(op.payload).filter(([k]) => k !== "id").map(([k, v]) => <tr key={k} className="border-b"><td className="py-2">{t(words(fields.find((f) => f.name === k)?.name ?? k))}</td><td className="px-3"><bdi>{show(op.server![k])}</bdi></td><td className="font-medium"><bdi>{show(v)}</bdi></td></tr>)}</tbody></table></Scroll>}
       <div className="mt-3 flex flex-wrap gap-2">
         {conflict ? <><Button size="sm" onClick={() => void discard(op)}>{t("Keep the server version")}</Button><Button size="sm" kind="primary" onClick={() => void applyMine(op)}>{t("Apply my change")}</Button></>
           : <><Button size="sm" onClick={() => void applyMine(op)}>{t("Try again")}</Button><Button size="sm" kind="danger" onClick={() => void discard(op)}>{t("Discard my change")}</Button></>}

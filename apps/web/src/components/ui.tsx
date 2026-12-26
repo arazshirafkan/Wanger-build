@@ -4,7 +4,7 @@ import clsx, { type ClassValue } from "clsx";
 import { AlertTriangle, Check, ChevronDown, Info, Loader2, WifiOff, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertDialog, Dialog as D, DropdownMenu, Tabs as T, Tooltip as Tip } from "radix-ui";
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useState, useSyncExternalStore } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { twMerge } from "tailwind-merge";
 import { ApiError, NetworkError } from "@/lib/api";
@@ -265,4 +265,19 @@ export function Panel({ title, action, children, className }: { title?: ReactNod
       {children}
     </section>
   );
+}
+
+/** Wide content that scrolls sideways. When it does, the keyboard can reach and scroll it too. */
+export function Scroll({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = ref.current!;
+    const check = () => setWide(el.scrollWidth > el.clientWidth + 1);
+    const seen = new ResizeObserver(check);
+    seen.observe(el);
+    for (const child of el.children) seen.observe(child);
+    return () => seen.disconnect();
+  }, [children]);
+  return <div ref={ref} tabIndex={wide ? 0 : undefined} className={cn("overflow-x-auto", className)} {...rest}>{children}</div>;
 }

@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { Refusal, saveTemplate } from "@/components/importing";
 import { RecordForm, useRefresh } from "@/components/form";
 import { Actions, RecordView, useRecord } from "@/components/record";
-import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Panel, Select, Status, TitleBlock, toast } from "@/components/ui";
+import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Panel, Select, Status, TitleBlock, toast, Scroll } from "@/components/ui";
 import { BASE, get, type Page as List, post, query, type Rec } from "@/lib/api";
 import { date, dateTime, money, number, percent, quantity } from "@/lib/format";
 import { words } from "@/lib/i18n";
@@ -37,14 +37,14 @@ export function CostReport() {
       <TitleBlock title={t("Cost report")} cells={[[t("Currency"), currency], [t("Budget"), budget ? <Link key="b" className="text-blue-2 hover:underline" to={`${w.url}/r/budgets/${budget.id}`}>{t(words(budget.status))}</Link> : t("None")], [t("As of"), dateTime(as_of)]]}
         actions={<Menu trigger={<Button><Download />{t("Export")}</Button>} items={(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: { xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f], onSelect: () => location.assign(`${BASE}${w.path}/cost-report/export?format=${f}`) }))} />} />
       {!budget && <Notice tone="warn" className="mb-4">{t("There is no approved budget, so variances cannot be judged yet.")} <Link className="underline" to={`${w.url}/r/estimates`}>{t("Create one from an approved estimate")}</Link></Notice>}
-      <div className="sheet overflow-x-auto">
+      <Scroll className="sheet">
         {!rows.length ? <Empty title={t("No costs recorded yet")} action={<Button onClick={() => void go(`${w.url}/r/budgets`)}>{t("Open budgets")}</Button>}>{t("Budget lines, orders, receipts, invoices and payments all arrive here.")}</Empty> : (
           <table className="w-full"><thead><tr className="border-b border-ink"><th scope="col" className="cap sticky start-0 bg-sheet px-4 py-2.5 text-start">{t("Cost package")}</th>{COLS.map((c) => <th key={c} scope="col" className="cap px-3 text-end">{t(words(c))}</th>)}</tr></thead>
             <tbody>{rows.map((r: Rec) => <tr key={r.id ?? "none"} className="border-b hover:bg-hover"><th scope="row" className="sticky start-0 max-w-64 bg-sheet px-4 py-2.5 text-start font-normal">{r.id ? <button type="button" className="text-start hover:underline" onClick={() => setEditing(r.id)}><span className="me-2 text-soft"><bdi>{r.code}</bdi></span><bdi className="font-medium">{r.name}</bdi></button> : <span className="text-warn">{t("Not allocated to a budget line")}</span>}
               <span className="block text-[12px] text-soft">{t({ manual: "Forecast entered by hand", exposure: "Forecast from commitments", budget: "Forecast at budget" }[r.forecast_method as string] ?? r.forecast_method)}</span></th>{COLS.map((c) => <td key={c} className="px-3 text-end">{cell(r, c)}</td>)}</tr>)}</tbody>
             <tfoot><tr className="border-t border-ink bg-ground font-semibold"><th scope="row" className="sticky start-0 bg-ground px-4 py-3 text-start">{t("Total")}</th>{COLS.map((c) => <td key={c} className="px-3 text-end">{cell(totals, c, true)}</td>)}</tr></tfoot></table>
         )}
-      </div>
+      </Scroll>
       {rows.length > 0 && <Panel title={t("How to read this report")} className="mt-4"><dl className="space-y-2 px-4 py-3">
         <div><dt className="font-medium">{t("Order, receipt, invoice and payment are stages, not separate costs")}</dt><dd className="text-soft">{t("An order is a commitment. A receipt shows value delivered. An approved invoice is actual cost. A payment settles it. The report never adds these together.")}</dd></div>
         {Object.entries(method as Record<string, string>).map(([k, v]) => <div key={k}><dt className="font-medium">{t({ manual: "Forecast entered by hand", exposure: "Forecast from commitments", budget: "Forecast at budget" }[k] ?? k)}</dt><dd className="text-soft">{t(v)}</dd></div>)}
@@ -63,8 +63,8 @@ function Ledger({ line, kind }: { line: string | null; kind: string }) {
   const project = w.project!.currency;
   return <>
     <p className="mb-3 text-soft">{t("Ledger entries cannot be edited. A correction appears as a second entry that reverses the first.")}</p>
-    <div className="overflow-x-auto"><table className="w-full text-[13px]"><thead><tr className="border-b border-ink"><th className="cap py-1.5 text-start">{t("Date")}</th><th className="cap px-2 text-start">{t("Source")}</th><th className="cap px-2 text-end">{t("Amount")}</th><th className="cap px-2 text-end">{t("Rate")}</th><th className="cap text-end">{t("In {{currency}}", { currency: project })}</th></tr></thead>
-      <tbody>{q.data.items.map((e: Rec) => <tr key={e.id} className="border-b align-top"><td className="py-2 whitespace-nowrap">{date(e.occurred_on)}</td><td className="px-2"><Link className="text-blue-2 hover:underline" to={recordUrl(w.orgUrl, w.projectId, e.source_type, e.source_id)}><bdi>{e.description}</bdi></Link>{e.reverses_id && <span className="ms-2 text-warn">{t("Reversal")}</span>}</td><td className="num px-2 text-end whitespace-nowrap">{money(e.amount, e.currency)}</td><td className="num px-2 text-end">{e.currency === project ? "–" : <span title={e.rate_source}>{number(e.exchange_rate, 6)}</span>}</td><td className="num text-end font-medium">{money(e.project_amount)}</td></tr>)}</tbody></table></div>
+    <Scroll><table className="w-full text-[13px]"><thead><tr className="border-b border-ink"><th className="cap py-1.5 text-start">{t("Date")}</th><th className="cap px-2 text-start">{t("Source")}</th><th className="cap px-2 text-end">{t("Amount")}</th><th className="cap px-2 text-end">{t("Rate")}</th><th className="cap text-end">{t("In {{currency}}", { currency: project })}</th></tr></thead>
+      <tbody>{q.data.items.map((e: Rec) => <tr key={e.id} className="border-b align-top"><td className="py-2 whitespace-nowrap">{date(e.occurred_on)}</td><td className="px-2"><Link className="text-blue-2 hover:underline" to={recordUrl(w.orgUrl, w.projectId, e.source_type, e.source_id)}><bdi>{e.description}</bdi></Link>{e.reverses_id && <span className="ms-2 text-warn">{t("Reversal")}</span>}</td><td className="num px-2 text-end whitespace-nowrap">{money(e.amount, e.currency)}</td><td className="num px-2 text-end">{e.currency === project ? "–" : <span title={e.rate_source}>{number(e.exchange_rate, 6)}</span>}</td><td className="num text-end font-medium">{money(e.project_amount)}</td></tr>)}</tbody></table></Scroll>
     {q.data.total > 50 && <div className="mt-3 flex justify-end gap-2"><Button size="sm" disabled={page < 2} onClick={() => setPage(page - 1)}>{t("Previous")}</Button><Button size="sm" disabled={page * 50 >= q.data.total} onClick={() => setPage(page + 1)}>{t("Next")}</Button></div>}
   </>;
 }
@@ -118,7 +118,7 @@ export function Estimate() {
       {problem !== null && group === null && <Refusal error={problem} />}
       {run.isPending && <Notice className="mb-4">{t("Working")}</Notice>}
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_19rem]">
-        <div className="sheet overflow-x-auto">
+        <Scroll className="sheet">
           {lines.error ? <Failed error={lines.error} /> : !lines.data ? <Loading /> : !lines.data.length ? <Empty title={t("This bill has no items yet")} action={draft && <div className="flex gap-2"><Button kind="primary" onClick={() => setAdding(true)}><Plus />{t("Add an item")}</Button><Button onClick={() => file.current?.click()}><FileInput />{t("Import items (CSV or Excel)")}</Button></div>}>{t("Type quantities, calculate them from a formula, or take them off with measurements linked to a drawing.")}</Empty> : (
             <table className="w-full"><thead><tr className="border-b border-ink">{["Code", "Description"].map((h) => <th key={h} scope="col" className="cap px-3 py-2.5 text-start">{t(h)}</th>)}{["Net quantity", "Waste", "Gross quantity", "Unit rate", "Amount"].map((h) => <th key={h} scope="col" className="cap px-3 text-end whitespace-nowrap">{t(h)}</th>)}</tr></thead>
               {sections.map((s) => {
@@ -127,7 +127,7 @@ export function Estimate() {
                   {own.map((l) => <tr key={l.id} className="border-b align-top hover:bg-hover"><td className="px-3 py-2.5"><button type="button" className="text-blue-2 hover:underline" onClick={() => setOpen(l.id)}><bdi>{l.code}</bdi></button></td><td className="min-w-52 px-3 py-2.5"><bdi>{l.description}</bdi><span className="block text-[12px] text-soft">{t({ entered: "Entered quantity", formula: "Quantity from a formula", measurement: "Quantity from measurements" }[l.quantity_source as string] ?? "")}</span></td><td className="num px-3 py-2.5 text-end whitespace-nowrap">{quantity(l.net_quantity)} {l.unit}</td><td className="num px-3 py-2.5 text-end">{percent(l.waste_percent, 2)}</td><td className="num px-3 py-2.5 text-end">{quantity(l.gross_quantity)}</td><td className="num px-3 py-2.5 text-end">{money(l.unit_rate)}</td><td className="num px-3 py-2.5 text-end font-medium">{money(l.amount)}</td></tr>)}</tbody>;
               })}</table>
           )}
-        </div>
+        </Scroll>
         <Panel title={t("Build-up")}><dl className="px-4 py-3">{[["Direct cost", e.direct_cost], ["Overheads", e.overhead_amount, e.overhead_percent], ["Contingency", e.contingency_amount, e.contingency_percent], ["Tax", e.tax_amount, e.tax_percent]].map(([k, v, p]) => <div key={k} className="flex justify-between gap-3 border-b py-2"><dt>{t(k)}{p != null && Number(p) !== 0 && <span className="num ms-1.5 text-soft">{percent(p, 2)}</span>}</dt><dd className="num">{money(v)}</dd></div>)}<div className="flex justify-between gap-3 pt-2.5 text-base font-semibold"><dt>{t("Total")}</dt><dd className="num">{money(e.total, e.currency)}</dd></div></dl>{e.basis && <div className="border-t px-4 py-3"><h3 className="cap">{t("Basis")}</h3><p className="whitespace-pre-wrap" dir="auto">{e.basis}</p></div>}</Panel>
       </div>
       <Dialog wide open={adding} onClose={() => setAdding(false)} title={t("New BoQ item")}><RecordForm resource={lineRes} preset={{ estimate_id: estimateId }} onCancel={() => setAdding(false)} onDone={() => setAdding(false)} /></Dialog>
@@ -153,7 +153,7 @@ function Comparison({ from, to }: { from: string; to: string }) {
   return (
     <div className="mt-4">
       <p className="mb-3">{t("Total changes from {{from}} to {{to}}, a difference of {{change}}.", { from: money(q.data.from_total, q.data.currency), to: money(q.data.to_total, q.data.currency), change: money(q.data.change) })}</p>
-      {!rows.length ? <p className="text-soft">{t("The items are the same.")}</p> : <div className="overflow-x-auto"><table className="w-full text-[13px]"><thead><tr className="border-b border-ink"><th className="cap py-1.5 text-start">{t("Item")}</th><th className="cap px-2 text-start">{t("Change")}</th><th className="cap px-2 text-end">{t("From quantity")}</th><th className="cap px-2 text-end">{t("From rate")}</th><th className="cap text-end">{t("Difference")}</th></tr></thead><tbody>{rows.map((r: Rec) => <tr key={r.code} className="border-b"><td className="py-2"><bdi className="text-soft">{r.code}</bdi> <bdi>{r.description}</bdi></td><td className="px-2">{t(words(r.state))}</td><td className="num px-2 text-end">{money(r.quantity_effect)}</td><td className="num px-2 text-end">{money(r.rate_effect)}</td><td className="num text-end font-medium">{money(r.change)}</td></tr>)}</tbody></table></div>}
+      {!rows.length ? <p className="text-soft">{t("The items are the same.")}</p> : <Scroll><table className="w-full text-[13px]"><thead><tr className="border-b border-ink"><th className="cap py-1.5 text-start">{t("Item")}</th><th className="cap px-2 text-start">{t("Change")}</th><th className="cap px-2 text-end">{t("From quantity")}</th><th className="cap px-2 text-end">{t("From rate")}</th><th className="cap text-end">{t("Difference")}</th></tr></thead><tbody>{rows.map((r: Rec) => <tr key={r.code} className="border-b"><td className="py-2"><bdi className="text-soft">{r.code}</bdi> <bdi>{r.description}</bdi></td><td className="px-2">{t(words(r.state))}</td><td className="num px-2 text-end">{money(r.quantity_effect)}</td><td className="num px-2 text-end">{money(r.rate_effect)}</td><td className="num text-end font-medium">{money(r.change)}</td></tr>)}</tbody></table></Scroll>}
     </div>
   );
 }

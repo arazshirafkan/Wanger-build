@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { get, type Rec } from "@/lib/api";
 import { money, number, quantity } from "@/lib/format";
 import { useWorkspace } from "@/lib/session";
-import { cn, Failed, Loading, Status } from "./ui";
+import { cn, Failed, Loading, Status, Scroll } from "./ui";
 
 export function BidComparison({ rfqId }: { rfqId: string }) {
   const { t } = useTranslation();
@@ -17,7 +17,7 @@ export function BidComparison({ rfqId }: { rfqId: string }) {
   return (
     <div className="px-5 py-4">
       <p className="mb-3 text-soft">{t("All prices are shown in {{currency}} at the rate recorded for the quotation date. The lowest price per line is bold. Price is one factor: check lead time, completeness and past performance before awarding.", { currency })}</p>
-      <div className="overflow-x-auto"><table className="w-full">
+      <Scroll><table className="w-full">
         <thead><tr className="border-b border-ink align-bottom"><th scope="col" className="cap py-2 text-start">{t("Item")}</th>{bids.map((b: Rec) => (
           <th key={b.id} scope="col" className="px-3 py-2 text-end font-normal"><Link className="font-medium text-blue-2 hover:underline" to={`${w.url}/r/quotations/${b.id}`}><bdi>{b.supplier}</bdi></Link><span className="mt-1 block"><Status value={b.status} /></span></th>
         ))}</tr></thead>
@@ -28,7 +28,7 @@ export function BidComparison({ rfqId }: { rfqId: string }) {
           <tr className="border-b"><th scope="row" className="py-2 text-start font-normal">{t("Lead time")}</th>{bids.map((b: Rec) => <td key={b.id} className="px-3 text-end">{b.lead_time_days == null ? "–" : t("{{n}} days", { n: number(b.lead_time_days) })}</td>)}</tr>
           <tr><th scope="row" className="py-2 text-start font-normal">{t("Notes")}</th>{bids.map((b: Rec) => <td key={b.id} className="px-3 text-end text-[13px] text-warn">{[!b.complete && t("Incomplete offer"), b.expired && t("Validity has ended")].filter(Boolean).join(", ") || <span className="text-soft">–</span>}</td>)}</tr>
         </tbody>
-      </table></div>
+      </table></Scroll>
     </div>
   );
 }

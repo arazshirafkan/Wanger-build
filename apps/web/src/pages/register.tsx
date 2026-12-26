@@ -6,7 +6,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { RecordForm, useRefresh } from "@/components/form";
 import { RefInput } from "@/components/inputs";
 import { RecordView } from "@/components/record";
-import { Button, cn, Confirm, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Select, Status, TitleBlock, toast, useDebounced } from "@/components/ui";
+import { Button, cn, Confirm, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Select, Status, TitleBlock, toast, useDebounced, Scroll } from "@/components/ui";
 import { NUMBERS, kindOf, Value } from "@/components/value";
 import { BASE, get, type Page, post, query } from "@/lib/api";
 import { number } from "@/lib/format";
@@ -114,7 +114,7 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
           active || params.get("q") ? <Empty title={t("Nothing matches these filters")} action={<Button onClick={() => { setTerm(""); setParams({}, { replace: true }); }}>{t("Clear filters")}</Button>} />
             : <Empty title={t("No records yet: {{name}}", { name: t(words(resource.name)) })} action={canCreate && <Button kind="primary" onClick={() => setAdding(true)}><Plus />{t("New: {{name}}", { name: t(resource.label) })}</Button>}>{t(HELP[resource.name] ?? "Records you add here are visible to everyone with access to this register.")}</Empty>
         ) : <>
-          <div className="hidden overflow-x-auto sm:block">
+          <Scroll className="hidden sm:block">
             <table className="w-full">
               <thead><tr className="border-b border-ink">
                 {!!Object.keys(resource.transitions).length && <th className="w-10 ps-3"><input type="checkbox" className="size-4 accent-blue" aria-label={t("Select all on this page")} checked={rows.every((r) => selected.has(r.id))} onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())} /></th>}
@@ -137,7 +137,7 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
                 </tr>
               ))}</tbody>
             </table>
-          </div>
+          </Scroll>
           <ul className="divide-y sm:hidden">{rows.map((r) => (
             <li key={r.id}><button type="button" onClick={() => open(r.id)} className="block w-full px-4 py-3 text-start active:bg-hover">
               <span className="flex items-start justify-between gap-3"><span className="font-medium"><Value name={shown[0]!} record={r} fields={resource.fields} refs={refs} />{shown[1] && shown[1] !== "status" && <span className="block font-normal"><Value name={shown[1]} record={r} fields={resource.fields} refs={refs} /></span>}</span>{r.status && <Status value={r.status} />}</span>

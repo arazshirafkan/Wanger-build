@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useSentence } from "@/components/insight";
 import { HistoryList } from "@/components/record";
-import { Button, cn, Empty, errorText, Failed, Loading, Panel, Select, Status, TitleBlock, toast } from "@/components/ui";
+import { Button, cn, Empty, errorText, Failed, Loading, Panel, Select, Status, TitleBlock, toast, Scroll } from "@/components/ui";
 import { get, query, type Rec } from "@/lib/api";
 import { date, dateTime, money, number, percent, signed, today } from "@/lib/format";
 import { words } from "@/lib/i18n";
@@ -88,8 +88,8 @@ export function SupplierPerformance() {
   return (
     <Page><TitleBlock title={t("Supplier performance")} />
       <p className="mb-3 text-soft">{t("Calculated from posted goods receipts in the projects you can open. On-time figures need a delivery linked to the receipt.")}</p>
-      <div className="sheet overflow-x-auto">{q.error ? <Failed error={q.error} /> : !q.data ? <Loading /> : !q.data.length ? <Empty title={t("No receipts yet")}>{t("Figures appear once goods receipts are posted.")}</Empty> : <table className="w-full"><thead><tr className="border-b border-ink"><th scope="col" className="cap px-4 py-2.5 text-start">{t("Company")}</th>{["Receipts", "On time", "Average days late", "Accepted"].map((h) => <th key={h} scope="col" className="cap px-4 text-end">{t(h)}</th>)}</tr></thead>
-        <tbody>{q.data.map((s) => <tr key={s.supplier_id} className="border-b"><td className="px-4 py-2.5"><Link className="text-blue-2 hover:underline" to={`${w.orgUrl}/r/suppliers/${s.supplier_id}`}><bdi>{s.name}</bdi></Link></td><td className="num px-4 text-end">{number(s.receipts)}</td><td className="num px-4 text-end">{percent(s.on_time_percent)}</td><td className="num px-4 text-end">{number(s.average_days_late, 1)}</td><td className="num px-4 text-end">{percent(s.accepted_percent, 1)}</td></tr>)}</tbody></table>}</div>
+      <Scroll className="sheet">{q.error ? <Failed error={q.error} /> : !q.data ? <Loading /> : !q.data.length ? <Empty title={t("No receipts yet")}>{t("Figures appear once goods receipts are posted.")}</Empty> : <table className="w-full"><thead><tr className="border-b border-ink"><th scope="col" className="cap px-4 py-2.5 text-start">{t("Company")}</th>{["Receipts", "On time", "Average days late", "Accepted"].map((h) => <th key={h} scope="col" className="cap px-4 text-end">{t(h)}</th>)}</tr></thead>
+        <tbody>{q.data.map((s) => <tr key={s.supplier_id} className="border-b"><td className="px-4 py-2.5"><Link className="text-blue-2 hover:underline" to={`${w.orgUrl}/r/suppliers/${s.supplier_id}`}><bdi>{s.name}</bdi></Link></td><td className="num px-4 text-end">{number(s.receipts)}</td><td className="num px-4 text-end">{percent(s.on_time_percent)}</td><td className="num px-4 text-end">{number(s.average_days_late, 1)}</td><td className="num px-4 text-end">{percent(s.accepted_percent, 1)}</td></tr>)}</tbody></table>}</Scroll>
     </Page>
   );
 }

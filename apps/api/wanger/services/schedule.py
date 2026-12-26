@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import bindparam, select, update
+from sqlalchemy.orm.attributes import set_committed_value
 
 from ..core.context import Ctx
 from ..core.errors import Invalid
@@ -65,8 +66,11 @@ def recalculate(ctx: Ctx) -> Result:
         ctx.db.connection().execute(
             update(table).where(table.c.id == bindparam("row_id"))  # type: ignore[arg-type]
             .values({k: bindparam(k) for k in COMPUTED}), changed)
-        for a in loaded[0]:
-            ctx.db.refresh(a)
+        # Reading 2,000 activities back one by one took over a second; the new values are already known here.
+        rows: dict[Any, Activity] = {a.id: a for a in loaded[0]}
+        for new in changed:
+            for k in COMPUTED:
+                set_committed_value(rows[new["row_id"]], k, new[k])
     return result
 
 
@@ -101,10 +105,11 @@ def working_days_between(cal: Calendar, a: dt.date, b: dt.date) -> int:
     return cal.finish_offset(b) - cal.finish_offset(a)
 
 
-def view(ctx: Ctx) -> dict[str, Any]:
+def view(ctx: Ctx, loaded: tuple[list[Activity], list[ActivityDependency]] | None = None,
+         result: Result | None = None) -> dict[str, Any]:
     """Everything the Gantt needs in one response."""
-    loaded = load(ctx)
-    result = calculate(ctx, loaded=loaded)
+    loaded = loaded or load(ctx)
+    result = result or calculate(ctx, loaded=loaded)
     base, base_rows = current_baseline(ctx)
     cal = calendar_for(ctx, loaded[0])
     items = []

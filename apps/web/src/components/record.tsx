@@ -13,7 +13,7 @@ import { toPayload } from "@/lib/values";
 import { BidComparison } from "./bids";
 import { RecordForm, useRefresh } from "./form";
 import { Input, RefInput } from "./inputs";
-import { Button, Confirm, Dialog, Empty, errorText, Failed, Field, IconButton, Loading, Notice, Select, Status, Tabs, toast } from "./ui";
+import { Button, Confirm, Dialog, Empty, errorText, Failed, Field, IconButton, Loading, Notice, Select, Status, Tabs, toast, Scroll } from "./ui";
 import { NUMBERS, Value } from "./value";
 
 export const recordKey = (r: ResourceMeta, orgId: string, projectId: string | null, id: string) =>
@@ -154,7 +154,7 @@ function Facts({ resource, record, refs }: { resource: ResourceMeta; record: Rec
         <div><dt className="cap">{t("Created")}</dt><dd className="mt-0.5">{dateTime(record.created_at)}{refs[record.created_by_id] && <>, <bdi>{refs[record.created_by_id]}</bdi></>}</dd></div>
       </dl>
       {Object.entries(resource.lines).map(([name, cols]) => !!record[name]?.length && (
-        <div key={name} className="mt-6 overflow-x-auto">
+        <Scroll key={name} className="mt-6">
           <h3 className="mb-1.5">{t({ lines: "Items", items: "Checklist items", suppliers: "Invited companies", assessments: "Risk assessments" }[name] ?? words(name))}</h3>
           <table className="w-full border-t border-ink text-[13px]">
             <thead><tr>{cols.map((c) => <th key={c.name} scope="col" className={`cap px-2 py-1.5 first:ps-0 ${NUMBERS.includes(c.kind) ? "text-end" : "text-start"}`}>{t(words(c.name))}</th>)}</tr></thead>
@@ -162,7 +162,7 @@ function Facts({ resource, record, refs }: { resource: ResourceMeta; record: Rec
               <td key={c.name} className={`px-2 py-1.5 first:ps-0 ${NUMBERS.includes(c.kind) ? "text-end" : ""}`}>{c.name === "result" && c.kind === "enum" && row.result ? <Status value={{ pass: "passed", fail: "failed" }[row.result as string] ?? row.result} /> : <Value name={c.name} record={{ currency: record.currency, ...row }} fields={cols} refs={refs} />}</td>
             ))}</tr>)}</tbody>
           </table>
-        </div>
+        </Scroll>
       ))}
     </>
   );
@@ -188,12 +188,12 @@ export function Children({ resource, filter, parentStatus }: { resource: Resourc
           <li key={r.id} className="py-3"><p className="cap"><bdi>{q.data!.refs[r.created_by_id]}</bdi>, {dateTime(r.created_at)}{r.is_official && <strong className="ms-2 text-good">{t("Official answer")}</strong>}</p><p className="mt-1 whitespace-pre-wrap" dir="auto">{r.body}</p></li>
         ))}</ul>
       ) : (
-        <div className="overflow-x-auto"><table className="w-full text-[13px]">
+        <Scroll><table className="w-full text-[13px]">
           <thead><tr>{cols.map((c) => <th key={c} scope="col" className="cap border-b border-ink px-2 py-1.5 text-start first:ps-0">{t(words(c))}</th>)}</tr></thead>
           <tbody>{q.data.items.map((r) => <tr key={r.id} className="border-b">{cols.map((c, i) => (
             <td key={c} className="px-2 py-2 first:ps-0">{i === 0 ? <Link className="text-blue-2 underline-offset-2 hover:underline" to={recordUrl(w.orgUrl, w.projectId, resource.name, r.id, resource.scope)}><Value name={c} record={r} fields={resource.fields} refs={q.data!.refs} /></Link> : <Value name={c} record={r} fields={resource.fields} refs={q.data!.refs} />}</td>
           ))}</tr>)}</tbody>
-        </table></div>
+        </table></Scroll>
       )}
       <Dialog wide open={adding} onClose={() => setAdding(false)} title={t("New: {{name}}", { name: t(resource.label) })}><RecordForm resource={resource} preset={filter} onDone={() => setAdding(false)} onCancel={() => setAdding(false)} /></Dialog>
     </div>
@@ -208,12 +208,12 @@ function Matching({ orderId }: { orderId: string }) {
   const cols = ["ordered_quantity", "received_quantity", "short_quantity"], amounts = ["ordered", "received", "invoiced"];
   const f = [...cols.map((name) => ({ name, kind: "quantity" })), ...amounts.map((name) => ({ name, kind: "money" }))] as any;
   return (
-    <div className="overflow-x-auto px-5 py-4">
+    <Scroll className="px-5 py-4">
       <p className="mb-3 text-soft">{t("Each line compares what was ordered, what the site accepted and what was invoiced. Amounts are before tax.")}</p>
       <table className="w-full text-[13px]"><thead><tr><th scope="col" className="cap border-b border-ink py-1.5 text-start">{t("Description")}</th>
         {cols.map((c) => <th key={c} scope="col" className="cap border-b border-ink px-2 text-end">{t(words(c))}</th>)}{amounts.map((c) => <th key={c} scope="col" className="cap border-b border-ink px-2 text-end">{t(`${words(c)} value`)}</th>)}<th scope="col" className="cap border-b border-ink ps-2 text-start">{t("Status")}</th></tr></thead>
         <tbody>{q.data.map((r) => <tr key={r.line_id} className="border-b"><td className="py-2"><bdi>{r.description}</bdi> ({r.unit})</td>{[...cols, ...amounts].map((c) => <td key={c} className="px-2 text-end"><Value name={c} record={r} fields={f} refs={{}} /></td>)}<td className="ps-2"><Status value={r.status} /></td></tr>)}</tbody></table>
-    </div>
+    </Scroll>
   );
 }
 

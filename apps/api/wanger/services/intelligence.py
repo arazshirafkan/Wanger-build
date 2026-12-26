@@ -367,8 +367,8 @@ def missing_reports(f: Facts) -> Iterator[Insight]:
             "Ask the site manager to submit the missing reports.", _ref(f.project), confidence="calculated")
 
 
-def insights(ctx: Ctx, today: dt.date | None = None) -> list[Insight]:
-    facts = Facts(ctx, today or finance.today())
+def insights(ctx: Ctx, today: dt.date | None = None, facts: Facts | None = None) -> list[Insight]:
+    facts = facts or Facts(ctx, today or finance.today())
     found = [i for needs, fn in RULES if all(map(ctx.can, needs)) for i in fn(facts)]
     return sorted(found, key=lambda i: (SEVERITIES.index(i.severity), -(i.impact_days or 0)))
 
@@ -419,11 +419,12 @@ def health(found: list[Insight], ctx: Ctx) -> dict[str, str | None]:
 
 def overview(ctx: Ctx) -> dict[str, Any]:
     today = finance.today()
-    found = insights(ctx, today)
+    facts = Facts(ctx, today)
+    found = insights(ctx, facts=facts)
     out: dict[str, Any] = {"health": health(found, ctx), "insights": found[:6], "insight_count": len(found),
                            "approvals": pending_approvals(ctx)}
     if ctx.can("planning.read"):
-        sched = schedule.view(ctx)
+        sched = schedule.view(ctx, facts.loaded, facts.result)
         acts = sched["activities"]
         weight = sum(a["duration_days"] for a in acts)
         out["schedule"] = sched["summary"] | {
@@ -437,7 +438,7 @@ def overview(ctx: Ctx) -> dict[str, Any]:
                         "overdue": _count(ctx, m.Task, m.Task.status.in_(["todo", "in_progress", "blocked"]),
                                           m.Task.due_date < today)}
     if ctx.can("cost.read"):
-        report = finance.cost_report(ctx)
+        report = facts.cost
         out["cost"] = {k: report[k] for k in ("currency", "budget", "totals", "as_of")}
     counts = {}
     for name, model, states, perm in (
@@ -463,24 +464,24 @@ def overview(ctx: Ctx) -> dict[str, Any]:
 
 def portfolio_row(ctx: Ctx) -> dict[str, Any]:
     assert ctx.project
-    p, found = ctx.project, insights(ctx)
+    p, facts = ctx.project, Facts(ctx, finance.today())
+    found = insights(ctx, facts=facts)
     row: dict[str, Any] = {
         "id": p.id, "code": p.code, "name": p.name, "status": p.status, "priority": p.priority,
         "location": p.location, "currency": p.currency, "target_finish": p.target_finish,
         "health": health(found, ctx), "critical": sum(i.severity == "critical" for i in found),
         "insights": len(found), "top_insight": found[0] if found else None}
     if ctx.can("planning.read"):
-        loaded = schedule.load(ctx)
+        loaded = facts.loaded
         finish = max((a.early_finish for a in loaded[0] if a.early_finish), default=None)
         weight = sum(a.duration_days for a in loaded[0])
         row |= {"forecast_finish": finish,
                 "percent_complete": sum((a.percent_complete * a.duration_days for a in loaded[0]), ZERO) / weight
                 if weight else None,
-                "days_after_target": schedule.working_days_between(schedule.calendar_for(ctx, loaded[0]),
-                                                                   p.target_finish, finish)
+                "days_after_target": schedule.working_days_between(facts.calendar, p.target_finish, finish)
                 if finish and p.target_finish else None}
     if ctx.can("cost.read"):
-        row["cost"] = finance.cost_report(ctx)["totals"]
+        row["cost"] = facts.cost["totals"]
     return row
 
 

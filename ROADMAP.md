@@ -17,7 +17,7 @@ missing. Updated 26 December 2026.
 | 9 Workforce and equipment | Done | Payroll is outside the product |
 | 10 Documents and collaboration | Partly | E-mail into the system, drawing mark-up, text recognition for scans |
 | 11 Quality and safety | Done | |
-| 12 Handover and assets | Partly | Assembled handover package as one download |
+| 12 Handover and assets | Done | |
 | 13 Intelligence, risk, change impact | Done | Learning from past projects needs real data first |
 | 14 Assistant | Partly | Verification with a real model, search by meaning |
 | 15 BIM and interoperability | Partly | IFC viewer, element links, BCF |
@@ -31,7 +31,6 @@ missing. Updated 26 December 2026.
 2. External security review; multi-factor sign-in
 3. IFC viewer with element links, then BCF
 4. XER and MS Project import
-5. Handover package
 
 ## Needs a decision or an account from the owner
 

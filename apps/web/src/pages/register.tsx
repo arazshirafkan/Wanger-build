@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Columns3, Download, ListFilter, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Columns3, Download, FolderArchive, ListFilter, Plus, Search, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router";
@@ -82,6 +82,7 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
   return (
     <Sheet>
       {header ?? <TitleBlock title={t(words(resource.name))} cells={[[t("Records"), number(list.data?.total ?? null)]]} actions={<>
+        {resource.name === "handover_items" && w.can("documents.read") && <Button onClick={() => location.assign(`${BASE}${w.path}/handover/package`)}><FolderArchive />{t("Handover package")}</Button>}
         <Menu trigger={<Button><Download />{t("Export")}</Button>} items={(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: { xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f], onSelect: () => location.assign(`${BASE}${api}/export${query({ ...search, format: f })}`) }))} />
         {canCreate && <Button kind="primary" onClick={() => setAdding(true)}><Plus />{t("New: {{name}}", { name: t(resource.label) })}</Button>}
       </>} />}

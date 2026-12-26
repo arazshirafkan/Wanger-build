@@ -37,7 +37,7 @@ Roles are data. An organization can copy and change them. Every permission is `a
 | Collaboration | RFIs with official answers, submittals, comments, notifications, "my work" |
 | Quality | Checklists, inspections, defects, non-conformances, corrective actions |
 | Safety | Hazards with risk scoring, incidents, corrective actions |
-| Handover | Handover items and an asset register |
+| Handover | Handover items, an asset register, and one ZIP with both lists, a document index with checksums and every approved current document |
 | Risk and intelligence | Risk register, 13 explained rules, change impact, connected-records graph |
 | Assistant | Cited summaries; see [AI_ARCHITECTURE.md](AI_ARCHITECTURE.md) |
 

@@ -1,7 +1,11 @@
 """Project endpoints that are more than a register: schedule, cost, files, intelligence, AI and sync."""
 
 import datetime as dt
+import re
+import tempfile
 import uuid
+import zipfile
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -576,6 +580,73 @@ def upload_revision(document_id: uuid.UUID, ctx: ProjectCtx, file: Annotated[Upl
 def revision_file(revision_id: uuid.UUID, ctx: ProjectCtx, inline: bool = False):
     ctx.require("documents.read")
     return serve(fetch(ctx, REGISTRY["document_revisions"], revision_id), inline)
+
+
+MAX_PACKAGE = 2 * 1024**3
+
+
+@router.get("/handover/package", tags=["Handover"])
+def handover_package(ctx: ProjectCtx):
+    """One ZIP for the client: handover items, assets, a document index, and every approved current document."""
+    ctx.require("handover.read")
+    ctx.require("documents.read")
+    assert ctx.project
+
+    def rows(model: Any, order: Any) -> list[Any]:
+        return list(ctx.db.scalars(select(model).where(
+            model.project_id == ctx.project_id, model.deleted_at.is_(None)).order_by(order)))
+
+    docs = rows(m.Document, m.Document.number)
+    numbers = {d.id: d.number for d in docs}
+    revisions = {r.id: r for r in ctx.db.scalars(select(m.DocumentRevision).where(
+        m.DocumentRevision.id.in_([d.current_revision_id for d in docs if d.current_revision_id])))}
+    if sum(r.size_bytes for r in revisions.values()) > MAX_PACKAGE:
+        raise Invalid("The approved documents are larger than 2 GB together. Download them separately.")
+    index: list[list[Any]] = []
+    files: list[tuple[str, m.DocumentRevision]] = []
+    for n, d in enumerate(docs, 1):
+        r = revisions.get(d.current_revision_id)
+        path = None
+        if r:
+            clean = re.sub(r"[^\w .-]+", "_", f"{d.number} rev {r.label}").strip(" .")
+            path = f"documents/{n:04} {clean}.{r.file_name.rsplit('.', 1)[-1].lower()}"
+            files.append((path, r))
+        index.append([d.number, d.title, d.kind, d.discipline, r.label if r else None,
+                      path or "No approved revision", r.sha256 if r else None])
+    note = [f"{ctx.project.code} {ctx.project.name}. Created {dt.datetime.now(dt.UTC):%Y-%m-%d %H:%M} UTC."]
+    sheets = {
+        "1-handover-items.xlsx": exports.to_xlsx("Handover items", [
+            "Title", "Category", "Status", "Due date", "Document", "Notes"], [
+            [i.title, i.category, i.status, i.due_date, numbers.get(i.document_id), i.notes]
+            for i in rows(m.HandoverItem, m.HandoverItem.title)], note),
+        "2-assets.xlsx": exports.to_xlsx("Assets", [
+            "Tag", "Name", "Location", "Manufacturer", "Model", "Serial number", "Installed", "Warranty until", "Manual",
+            "Maintenance"], [
+            [a.tag, a.name, a.location, a.manufacturer, a.model, a.serial_number, a.installed_on, a.warranty_until,
+             numbers.get(a.manual_id), a.maintenance] for a in rows(m.Asset, m.Asset.tag)], note),
+        "3-documents.xlsx": exports.to_xlsx("Documents", [
+            "Number", "Title", "Kind", "Discipline", "Revision", "File", "SHA-256"], index, note)}
+    out = tempfile.TemporaryFile()  # noqa: SIM115 - closed when the response has been sent
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in sheets.items():
+            archive.writestr(name, content)
+        for path, r in files:
+            with archive.open(path, "w", force_zip64=True) as target:
+                for chunk in get_storage().open(r.storage_key):
+                    target.write(chunk)
+    size = out.tell()
+    out.seek(0)
+
+    def stream() -> Iterator[bytes]:
+        with out:
+            while chunk := out.read(1024 * 1024):
+                yield chunk
+
+    record(ctx, "exported", ctx.project, {"handover_package": [None, f"{len(files)} documents"]})
+    ctx.db.commit()
+    return StreamingResponse(stream(), media_type="application/zip", headers={
+        "Content-Length": str(size),
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(f'{ctx.project.code}-handover.zip')}"})
 
 
 def _attachable(ctx: Ctx, entity_type: str, entity_id: uuid.UUID, action: str) -> tuple[Resource, Any]:

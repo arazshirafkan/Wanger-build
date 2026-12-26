@@ -300,7 +300,7 @@ def resource_conflicts(f: Facts) -> Iterator[Insight]:
     rows = f.live(m.Assignment, m.Assignment.end_date >= f.today)
     groups: dict[uuid.UUID, list[m.Assignment]] = defaultdict(list)
     for r in rows:
-        groups[r.person_id or r.equipment_id].append(r)  # type: ignore[index]
+        groups[r.person_id or r.equipment_id].append(r)
     for resource_id, items in groups.items():
         # Allocation can only peak on a day when some assignment starts.
         peak, day = max(((sum((x.allocation_percent for x in items if x.start_date <= s.start_date <= x.end_date),
@@ -447,7 +447,7 @@ def overview(ctx: Ctx) -> dict[str, Any]:
             ("non_conformances", m.NonConformance, ["open", "under_review"], "quality.read"),
             ("submittals", m.Submittal, ["submitted"], "collaboration.read")):
         if ctx.can(perm):
-            counts[name] = _count(ctx, model, model.status.in_(states))  # type: ignore[attr-defined]
+            counts[name] = _count(ctx, model, model.status.in_(states))
     out["open"] = counts
     if ctx.can("site.read"):
         reports = ctx.db.scalars(select(m.DailyReport).where(
@@ -603,7 +603,7 @@ def supplier_performance(ctx: Ctx, supplier_id: uuid.UUID | None = None) -> list
         if accepted + rejected:
             row["accept_rates"].append(accepted / (accepted + rejected))
     names = dict(ctx.db.execute(select(m.Supplier.id, m.Supplier.name).where(
-        m.Supplier.id.in_(stats))).all())  # type: ignore[arg-type]
+        m.Supplier.id.in_(stats))).all())
     return [{
         "supplier_id": sid, "name": names.get(sid), "receipts": r["receipts"],
         "on_time_percent": Decimal(100 * r["on_time"]) / r["dated"] if r["dated"] else None,

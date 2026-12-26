@@ -14,20 +14,7 @@ down_revision = "0001"
 branch_labels = None
 depends_on = None
 
-TABLES = """
-activities activity_dependencies ai_interactions assets assignments attachments audit_logs baseline_activities
-budget_lines budget_revision_lines budget_revisions budgets calculation_templates catalog_items certifications
-change_order_lines change_orders checklist_template_items checklist_templates claims comments
-contract_obligations contract_parties contracts corrective_actions correspondence daily_reports defects
-deliveries document_revisions documents equipment equipment_usage estimate_lines estimates exchange_rates
-expenses goods_receipt_lines goods_receipts handover_items hazards holidays incidents inspection_items
-inspections invoice_lines invoices ledger_entries material_consumption materials measurements non_conformances
-notifications number_sequences payments people progress_reports project_memberships project_phases
-project_risks projects purchase_order_lines purchase_orders purchase_request_lines purchase_requests
-quotation_lines quotations record_links rfi_responses rfis rfq_lines rfq_suppliers rfqs risk_assessments
-schedule_baselines site_observations stakeholders submittals suppliers sync_operations tasks tax_rates
-timesheets webhook_deliveries webhooks work_items workforce_entries
-""".split()
+TABLES = ["activities", "activity_dependencies", "ai_interactions", "assets", "assignments", "attachments", "audit_logs", "baseline_activities", "budget_lines", "budget_revision_lines", "budget_revisions", "budgets", "calculation_templates", "catalog_items", "certifications", "change_order_lines", "change_orders", "checklist_template_items", "checklist_templates", "claims", "comments", "contract_obligations", "contract_parties", "contracts", "corrective_actions", "correspondence", "daily_reports", "defects", "deliveries", "document_revisions", "documents", "equipment", "equipment_usage", "estimate_lines", "estimates", "exchange_rates", "expenses", "goods_receipt_lines", "goods_receipts", "handover_items", "hazards", "holidays", "incidents", "inspection_items", "inspections", "invoice_lines", "invoices", "ledger_entries", "material_consumption", "materials", "measurements", "non_conformances", "notifications", "number_sequences", "payments", "people", "progress_reports", "project_memberships", "project_phases", "project_risks", "projects", "purchase_order_lines", "purchase_orders", "purchase_request_lines", "purchase_requests", "quotation_lines", "quotations", "record_links", "rfi_responses", "rfis", "rfq_lines", "rfq_suppliers", "rfqs", "risk_assessments", "schedule_baselines", "site_observations", "stakeholders", "submittals", "suppliers", "sync_operations", "tasks", "tax_rates", "timesheets", "webhook_deliveries", "webhooks", "work_items", "workforce_entries"]
 APPEND_ONLY = ("audit_logs", "ledger_entries")
 
 

@@ -20,25 +20,26 @@ def two():
     return a, b
 
 
-def test_every_project_route_refuses_outsiders(two):
+@pytest.mark.parametrize("role", ["owner", "project_manager"])
+@pytest.mark.parametrize("half", [0, 1])
+def test_every_project_route_refuses_outsiders(two, role, half):
     """Walk the whole OpenAPI document: no operation may answer a member of another organization."""
     a, b = two
-    outsiders = [b.owner, b.join("project_manager")]
+    who = b.owner if role == "owner" else b.join(role)
     fill = {"org_id": a.owner.org, "project_id": a.owner.project}
     checked = 0
-    for path, methods in app.openapi()["paths"].items():
+    for path, methods in list(app.openapi()["paths"].items())[half::2]:
         if "{org_id}" not in path:
             continue
         url = path
         for name in [p.split("}")[0] for p in path.split("{")[1:]]:
             url = url.replace("{" + name + "}", str(fill.get(name, uuid.uuid4())))
         for method in methods:
-            for who in outsiders:
-                r = who.http.request(method.upper(), url, json={})
-                assert r.status_code in (404, 422), f"{method} {path} -> {r.status_code}"
-                assert a.owner.org not in r.text and "Org " not in r.text
-                checked += 1
-    assert checked > 700
+            r = who.http.request(method.upper(), url, json={})
+            assert r.status_code in (404, 422), f"{method} {path} -> {r.status_code}"
+            assert a.owner.org not in r.text and "Org " not in r.text
+            checked += 1
+    assert checked > 175
 
 
 def test_valid_bodies_are_refused_too(two):
@@ -109,8 +110,8 @@ def test_files_are_private(two):
 
 
 def test_every_tenant_table_has_forced_row_security(db):
-    rows = dict((r[0], (r[1], r[2])) for r in db.execute(text(
-        "select relname, relrowsecurity, relforcerowsecurity from pg_class where relkind = 'r'")))
+    rows = {r[0]: (r[1], r[2]) for r in db.execute(text(
+        "select relname, relrowsecurity, relforcerowsecurity from pg_class where relkind = 'r'"))}
     assert [t for t in TENANT_TABLES if rows[t] != (True, True)] == []
 
 

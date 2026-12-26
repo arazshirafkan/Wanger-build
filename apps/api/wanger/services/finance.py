@@ -147,7 +147,7 @@ def close_order(ctx: Ctx, po: PurchaseOrder, _data: dict) -> None:
 
 def post_receipt(ctx: Ctx, receipt: GoodsReceipt, _data: dict) -> None:
     require_lines(ctx, receipt, {})
-    po = ctx.db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == receipt.purchase_order_id).with_for_update())
+    po = ctx.db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == receipt.purchase_order_id).with_for_update(key_share=True))
     assert po
     if po.status != "issued":
         raise Conflict(f"{po.number} is {po.status}. Goods can only be received against an issued order.",
@@ -156,7 +156,7 @@ def post_receipt(ctx: Ctx, receipt: GoodsReceipt, _data: dict) -> None:
     for line in lines_of(ctx, REGISTRY["goods_receipts"], "lines", [receipt.id]):
         pol = ctx.db.scalar(select(PurchaseOrderLine).where(
             PurchaseOrderLine.id == line.purchase_order_line_id, PurchaseOrderLine.purchase_order_id == po.id
-        ).with_for_update().execution_options(populate_existing=True))
+        ).with_for_update(key_share=True).execution_options(populate_existing=True))
         if pol is None:
             raise Invalid("A receipt line refers to a different purchase order")
         held = pol.accepted_quantity - pol.returned_quantity
@@ -188,7 +188,7 @@ def matching(ctx: Ctx, po: PurchaseOrder) -> list[dict[str, Any]]:
         select(InvoiceLine.purchase_order_line_id, func.sum(InvoiceLine.amount))
         .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
         .where(Invoice.purchase_order_id == po.id, Invoice.status == "approved", Invoice.deleted_at.is_(None))
-        .group_by(InvoiceLine.purchase_order_line_id)).all())  # type: ignore[arg-type]
+        .group_by(InvoiceLine.purchase_order_line_id)).all())
     out = []
     for line in lines_of(ctx, REGISTRY["purchase_orders"], "lines", [po.id]):
         held = line.accepted_quantity - line.returned_quantity
@@ -249,7 +249,7 @@ def void_invoice(ctx: Ctx, inv: Invoice, _data: dict) -> None:
 
 
 def record_payment(ctx: Ctx, pay: Payment, _lines: dict, is_new: bool) -> None:
-    inv = ctx.db.scalar(select(Invoice).where(Invoice.id == pay.invoice_id).with_for_update()
+    inv = ctx.db.scalar(select(Invoice).where(Invoice.id == pay.invoice_id).with_for_update(key_share=True)
                         .execution_options(populate_existing=True))
     assert inv
     if not is_new:
@@ -270,7 +270,7 @@ def record_payment(ctx: Ctx, pay: Payment, _lines: dict, is_new: bool) -> None:
     # ledger means rounding never accumulates and a fully paid invoice matches its actual cost exactly.
     def by_line(*where: Any) -> dict[Any, Decimal]:
         return dict(ctx.db.execute(select(LedgerEntry.budget_line_id, func.sum(LedgerEntry.amount)).where(*where)
-                                   .group_by(LedgerEntry.budget_line_id)).all())  # type: ignore[arg-type]
+                                   .group_by(LedgerEntry.budget_line_id)).all())
 
     cost = by_line(LedgerEntry.source_id == inv.id, LedgerEntry.kind == "actual")
     paid = by_line(LedgerEntry.kind == "payment",
@@ -282,7 +282,7 @@ def record_payment(ctx: Ctx, pay: Payment, _lines: dict, is_new: bool) -> None:
 
 
 def void_payment(ctx: Ctx, pay: Payment, _data: dict) -> None:
-    inv = ctx.db.scalar(select(Invoice).where(Invoice.id == pay.invoice_id).with_for_update()
+    inv = ctx.db.scalar(select(Invoice).where(Invoice.id == pay.invoice_id).with_for_update(key_share=True)
                         .execution_options(populate_existing=True))
     assert inv
     inv.paid_amount -= pay.amount
@@ -346,7 +346,7 @@ def approve_change_order(ctx: Ctx, co: ChangeOrder, _data: dict) -> None:
     assert ctx.project
     lines = lines_of(ctx, REGISTRY["change_orders"], "lines", [co.id])
     if co.contract_id:
-        contract = ctx.db.scalar(select(Contract).where(Contract.id == co.contract_id).with_for_update())
+        contract = ctx.db.scalar(select(Contract).where(Contract.id == co.contract_id).with_for_update(key_share=True))
         assert contract
         contract.approved_changes += co.amount
         ctx.db.flush()
@@ -390,7 +390,7 @@ def cost_report(ctx: Ctx) -> dict[str, Any]:
         .join(BudgetRevision, BudgetRevision.id == BudgetRevisionLine.budget_revision_id)
         .where(BudgetRevision.project_id == ctx.project_id, BudgetRevision.status == "approved",
                BudgetRevision.deleted_at.is_(None))
-        .group_by(BudgetRevisionLine.budget_line_id)).all())  # type: ignore[arg-type]
+        .group_by(BudgetRevisionLine.budget_line_id)).all())
     sums: dict[Any, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
     latest = None
     for line_id, kind, total, last in ctx.db.execute(
@@ -408,13 +408,13 @@ def cost_report(ctx: Ctx) -> dict[str, Any]:
             .where(LedgerEntry.project_id == ctx.project_id, LedgerEntry.kind == "commitment")
             .group_by(LedgerEntry.budget_line_id, LedgerEntry.source_id)):
         per_order[line_id, po_id] += total
-    for line_id, po_id, total in ctx.db.execute(
+    for line_id, order_id, total in ctx.db.execute(
             select(LedgerEntry.budget_line_id, Invoice.purchase_order_id, func.sum(LedgerEntry.project_amount))
             .join(Invoice, Invoice.id == LedgerEntry.source_id)
             .where(LedgerEntry.project_id == ctx.project_id, LedgerEntry.kind == "actual",
                    LedgerEntry.against_commitment)
             .group_by(LedgerEntry.budget_line_id, Invoice.purchase_order_id)):
-        per_order[line_id, po_id] -= total
+        per_order[line_id, order_id] -= total
     open_by_line: dict[Any, Decimal] = defaultdict(lambda: ZERO)
     for (line_id, _po), balance in per_order.items():
         open_by_line[line_id] += max(ZERO, balance)

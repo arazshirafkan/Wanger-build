@@ -78,7 +78,7 @@ def check_target(url: str) -> tuple[str, str]:
 
 def _deliver(hook: Webhook, delivery: WebhookDelivery, client: httpx.Client) -> None:
     host, address = check_target(hook.url)
-    body = json.dumps({"id": str(delivery.id), **delivery.payload}, separators=(",", ":")).encode()
+    body = json.dumps({"delivery_id": str(delivery.id), **delivery.payload}, separators=(",", ":")).encode()
     stamp = str(int(dt.datetime.now(dt.UTC).timestamp()))
     # Connect to the address that was checked, so DNS cannot change between the check and the request.
     url = httpx.URL(hook.url)

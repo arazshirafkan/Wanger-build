@@ -242,7 +242,7 @@ def update_member(member_id: uuid.UUID, body: MemberUpdate, ctx: OrgCtx):
     # Lock all owner rows so two simultaneous changes cannot remove the last owner.
     owners = {x.id for x in ctx.db.scalars(select(m.Membership).where(
         m.Membership.organization_id == ctx.org.id, m.Membership.role_id == owner_role, m.Membership.is_active,
-        m.Membership.deleted_at.is_(None)).with_for_update())}
+        m.Membership.deleted_at.is_(None)).with_for_update(key_share=True))}
     member = ctx.db.scalar(select(m.Membership).where(
         m.Membership.id == member_id, m.Membership.organization_id == ctx.org.id, m.Membership.deleted_at.is_(None)))
     if member is None:

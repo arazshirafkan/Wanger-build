@@ -30,7 +30,7 @@ from ..models import (
 )
 from .context import Ctx, project_context, visible_project_ids
 from .errors import Conflict, Forbidden, Invalid, NotFound
-from .fields import BASE_COLUMNS, Line
+from .fields import BASE_COLUMNS
 from .money import CURRENCIES
 
 Hook = Callable[..., None]
@@ -52,14 +52,14 @@ class Transition:
 
 @dataclass
 class Resource:
-    model: type
+    model: Any  # mapped class
     area: str
     label: str
     title: str = "name"
     prefix: str | None = None
     search: tuple[str, ...] = ()
     sort: str = "-created_at"
-    lines: dict[str, type[Line]] = field(default_factory=dict)
+    lines: dict[str, Any] = field(default_factory=dict)
     transitions: dict[str, Transition] = field(default_factory=dict)
     editable: tuple[str, ...] | None = None  # states in which fields may change; None = always
     write: str = "write"  # permission action needed to create or edit
@@ -221,7 +221,7 @@ def _output_model(res: Resource) -> type[BaseModel]:
 # --- reading -------------------------------------------------------------------------------------------------
 
 
-def scoped(ctx: Ctx, res: Resource):
+def scoped(ctx: Ctx, res: Resource) -> Any:
     model = res.model
     query = select(model).where(model.organization_id == ctx.org.id, model.deleted_at.is_(None))
     if res.project_scoped:
@@ -238,7 +238,7 @@ def effective(ctx: Ctx, res: Resource, record_id: uuid.UUID) -> Ctx:
 
 def fetch(ctx: Ctx, res: Resource, record_id: uuid.UUID, *, lock: bool = False) -> Any:
     query = scoped(ctx, res).where(res.model.id == record_id)
-    obj = ctx.db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
+    obj = ctx.db.scalar(query.with_for_update(key_share=True).execution_options(populate_existing=True) if lock else query)
     if obj is None:
         raise NotFound(res.label)
     return obj
@@ -247,7 +247,7 @@ def fetch(ctx: Ctx, res: Resource, record_id: uuid.UUID, *, lock: bool = False) 
 def lines_of(ctx: Ctx, res: Resource, key: str, parent_ids: list[uuid.UUID]) -> list[Any]:
     model, fk = res.lines[key], res.line_fk[key]
     return list(ctx.db.scalars(
-        select(model).where(getattr(model, fk).in_(parent_ids)).order_by(model.position, model.created_at)))  # type: ignore[attr-defined]
+        select(model).where(getattr(model, fk).in_(parent_ids)).order_by(model.position, model.created_at)))
 
 
 def dump(ctx: Ctx, res: Resource, objs: list[Any], *, with_lines: bool = True) -> list[dict[str, Any]]:
@@ -499,12 +499,12 @@ def create(ctx: Ctx, res: Resource, payload: BaseModel | dict[str, Any], **force
     data = payload.model_dump(exclude_unset=True)
     obj = res.model(organization_id=ctx.org.id, created_by_id=ctx.user.id)
     obj.id = data.pop("id", None) or uuid.uuid4()
-    if ctx.db.scalar(select(res.model.id).where(res.model.id == obj.id)):  # type: ignore[attr-defined]
+    if ctx.db.scalar(select(res.model.id).where(res.model.id == obj.id)):
         raise Conflict("A record with this id already exists", code="duplicate_id")
     if res.project_scoped:
         obj.project_id = ctx.project_id
     for col in res.columns.values():
-        if col.default is not None:
+        if col.default is not None and col.name != "id":
             arg = col.default.arg
             setattr(obj, col.name, arg if col.default.is_scalar else arg(None) if col.default.is_callable else arg)
     _assign(obj, _clean(res.columns, data) | forced)

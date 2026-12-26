@@ -9,11 +9,12 @@ import operator
 import re
 from collections.abc import Mapping
 from decimal import Decimal, DecimalException, localcontext
+from typing import Any
 
 from .errors import Invalid
 
 _BIN = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
-_FUNCS = {
+_FUNCS: dict[str, Any] = {
     "min": min,
     "max": max,
     "abs": abs,

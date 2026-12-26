@@ -1,6 +1,6 @@
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
 from wanger.core.config import get_settings
 from wanger.models import Base
 

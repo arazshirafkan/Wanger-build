@@ -442,7 +442,8 @@ def compare_bids(rfq_id: uuid.UUID, ctx: ProjectCtx):
         (x.quotation_id, x.rfq_line_id): x.unit_price
         for x in lines_of(ctx, REGISTRY["quotations"], "lines", [q.id for q in quotes])}
     names = label_ids(ctx, "suppliers", {q.supplier_id for q in quotes})
-    bids, today = [], finance.today()
+    today = finance.today()
+    bids: list[dict[str, Any]] = []
     for q in quotes:
         rate, source = finance.exchange_rate(ctx, q.currency, ctx.project.currency, q.quoted_on)
         cells = {str(x.id): round_money(prices[q.id, x.id] * rate * x.quantity, ctx.project.currency,
@@ -452,10 +453,10 @@ def compare_bids(rfq_id: uuid.UUID, ctx: ProjectCtx):
                      "rate_source": source, "cells": cells, "total": sum((v for v in cells.values() if v), ZERO),
                      "complete": all(v is not None for v in cells.values()),
                      "expired": bool(q.valid_until and q.valid_until < today)})
+    complete = sorted((b for b in bids if b["complete"]), key=lambda b: b["total"])
     return reply({"currency": ctx.project.currency, "lines": [
         {"id": x.id, "description": x.description, "unit": x.unit, "quantity": x.quantity} for x in lines],
-        "bids": bids, "lowest_complete": min((b for b in bids if b["complete"]), key=lambda b: b["total"],
-                                             default={"id": None})["id"]})
+        "bids": bids, "lowest_complete": complete[0]["id"] if complete else None})
 
 
 # --- files ---------------------------------------------------------------------------------------------------

@@ -50,7 +50,7 @@ COMPUTED = ("early_start", "early_finish", "late_start", "late_finish", "total_f
 def recalculate(ctx: Ctx) -> Result:
     """Recompute and store dates. Uses plain UPDATEs so users editing an activity do not get version conflicts."""
     # Serialise schedule writers per project: two edits that are each valid can form a loop together.
-    ctx.db.execute(select(Project.id).where(Project.id == ctx.project_id).with_for_update())
+    ctx.db.execute(select(Project.id).where(Project.id == ctx.project_id).with_for_update(key_share=True))
     loaded = load(ctx)
     result = calculate(ctx, loaded=loaded)
     changed = []

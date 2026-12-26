@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException
 
@@ -103,6 +103,13 @@ def create_app() -> FastAPI:
         if name.startswith("uq_"):
             return _error(409, "duplicate", "That value is already in use", {"constraint": name})
         return _error(422, "invalid", "The data breaks a rule in the database", {"constraint": name})
+
+    @app.exception_handler(OperationalError)
+    async def operational(_: Request, exc: OperationalError):
+        if getattr(exc.orig, "sqlstate", None) in ("40P01", "40001"):  # deadlock, serialisation failure
+            return _error(409, "busy", "Someone else is changing the same data. Try again.")
+        log.exception("database error", exc_info=exc)
+        return _error(503, "unavailable", "The database is not available. Try again shortly.")
 
     @app.exception_handler(HTTPException)
     async def http_error(_: Request, exc: HTTPException):

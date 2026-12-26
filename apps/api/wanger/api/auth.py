@@ -85,7 +85,7 @@ def _issue(db: Db, user: User, purpose: str, hours: int) -> str:
 
 def _redeem(db: Db, token: str, purpose: str) -> User:
     row = db.scalar(select(AuthToken).where(AuthToken.token_hash == digest(token), AuthToken.purpose == purpose)
-                    .with_for_update())
+                    .with_for_update(key_share=True))
     now = dt.datetime.now(dt.UTC)
     if row is None or row.used_at or row.expires_at < now:
         raise Invalid("This link has expired or was already used. Request a new one.", code="token_invalid")

@@ -39,7 +39,7 @@ def numeric_variables(raw: dict[str, Any]) -> dict[str, Decimal]:
 
 
 def _editable_estimate(ctx: Ctx, estimate_id: uuid.UUID) -> Estimate:
-    est = ctx.db.scalar(select(Estimate).where(Estimate.id == estimate_id).with_for_update()
+    est = ctx.db.scalar(select(Estimate).where(Estimate.id == estimate_id).with_for_update(key_share=True)
                         .execution_options(populate_existing=True))
     assert est
     if est.status != "draft":

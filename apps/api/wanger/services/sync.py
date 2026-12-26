@@ -63,7 +63,8 @@ def apply(ctx: Ctx, op: Operation) -> dict[str, Any]:
             return {"operation_id": op.operation_id, "outcome": "rejected", "replayed": True,
                     "error": {"code": "operation_reused", "message": "This operation id was used for other content"}}
         return {"operation_id": op.operation_id, "outcome": seen.outcome, "replayed": True, **seen.result}
-    outcome, result = "applied", {}
+    outcome = "applied"
+    result: dict[str, Any] = {}
     ctx.cache.clear()
     save = db.begin_nested()
     try:

@@ -108,7 +108,7 @@ def _progress_before(ctx: Ctx, p: m.ProgressReport, *_: Any) -> None:
 
 def _progress_approved(ctx: Ctx, p: m.ProgressReport, _data: dict) -> None:
     """Only this step moves an activity. Dates it has to fill in are written to the audit log as such."""
-    a = ctx.db.scalar(select(m.Activity).where(m.Activity.id == p.activity_id).with_for_update())
+    a = ctx.db.scalar(select(m.Activity).where(m.Activity.id == p.activity_id).with_for_update(key_share=True))
     assert a and p.percent_complete is not None
     changes = {"percent_complete": [str(a.percent_complete), str(p.percent_complete)],
                "progress_report": [None, str(p.id)]}
@@ -162,7 +162,7 @@ def _quotation_before(ctx: Ctx, q: m.Quotation, lines: dict[str, list[Any]], _ne
 
 def _award(ctx: Ctx, q: m.Quotation, _data: dict) -> None:
     """Award creates a draft purchase order from the quoted prices; nothing is ordered until it is issued."""
-    rfq = ctx.db.scalar(select(m.Rfq).where(m.Rfq.id == q.rfq_id).with_for_update())
+    rfq = ctx.db.scalar(select(m.Rfq).where(m.Rfq.id == q.rfq_id).with_for_update(key_share=True))
     assert rfq
     if rfq.status not in ("issued", "closed"):
         raise Conflict(f"{rfq.number} is {rfq.status}", code="invalid_state")
@@ -252,7 +252,7 @@ def _inspection_fail(ctx: Ctx, i: m.Inspection, _data: dict) -> None:
 
 
 def _rfi_response_saved(ctx: Ctx, r: m.RfiResponse, _lines: dict, is_new: bool) -> None:
-    rfi = ctx.db.scalar(select(m.Rfi).where(m.Rfi.id == r.rfi_id).with_for_update())
+    rfi = ctx.db.scalar(select(m.Rfi).where(m.Rfi.id == r.rfi_id).with_for_update(key_share=True))
     assert rfi
     if rfi.status not in ("open", "answered"):
         raise Conflict(f"{rfi.number} is {rfi.status}", code="invalid_state")
@@ -267,7 +267,7 @@ def _rfi_response_saved(ctx: Ctx, r: m.RfiResponse, _lines: dict, is_new: bool) 
 
 
 def _revision_approved(ctx: Ctx, rev: m.DocumentRevision, _data: dict) -> None:
-    doc = ctx.db.scalar(select(m.Document).where(m.Document.id == rev.document_id).with_for_update())
+    doc = ctx.db.scalar(select(m.Document).where(m.Document.id == rev.document_id).with_for_update(key_share=True))
     assert doc
     for old in ctx.db.scalars(select(m.DocumentRevision).where(
             m.DocumentRevision.document_id == doc.id, m.DocumentRevision.id != rev.id,

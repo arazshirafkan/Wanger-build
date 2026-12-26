@@ -25,7 +25,7 @@ def clean_up() -> None:
         db.execute(delete(AuthToken).where(AuthToken.expires_at < month))
         for org_id, days in db.execute(select(Organization.id, Organization.data_retention_days).where(
                 Organization.data_retention_days.is_not(None))).all():
-            cutoff = now - dt.timedelta(days=days)
+            cutoff = now - dt.timedelta(days=days or 0)
             db.execute(delete(Notification).where(Notification.organization_id == org_id,
                                                   Notification.created_at < cutoff))
             db.execute(delete(SyncOperation).where(SyncOperation.organization_id == org_id,

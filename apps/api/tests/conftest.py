@@ -25,11 +25,11 @@ os.environ.update({
 })
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from alembic import command
 from wanger.core.config import get_settings
 from wanger.core.db import get_engine, new_session, set_system
 from wanger.main import app

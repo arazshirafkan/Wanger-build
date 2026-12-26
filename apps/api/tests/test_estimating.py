@@ -91,7 +91,7 @@ def test_import_is_all_or_nothing(a):
     def send(content, expect):
         return a.p("POST", f"/estimates/{a.est}/import", expect=expect, files={"file": ("boq.csv", content)})
 
-    bad = send("code,description,unit,quantity\n1,Wall,m2,5\n2,Slab,furlong,x\n".encode(), 422)
+    bad = send(b"code,description,unit,quantity\n1,Wall,m2,5\n2,Slab,furlong,x\n", 422)
     assert {(e["row"]) for e in bad["error"]["details"]["rows"]} == {3}
     assert a.p("GET", f"/estimate_lines?estimate_id={a.est}")["total"] == 0
     send("code,description,unit,quantity,material_rate\n1,دیوار آجری,m2,\"1,200.5\",10\n2,Slab,m3,3,5\n".encode(), 201)

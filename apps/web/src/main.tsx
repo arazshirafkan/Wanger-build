@@ -20,7 +20,7 @@ import "./styles.css";
 const page = <M,>(load: () => Promise<M>, name: keyof M) => lazy(async () => ({ default: (await load())[name] as React.ComponentType<any> }));
 const Overview = page(() => import("./pages/overview"), "default"), Analytics = page(() => import("./pages/overview"), "Analytics");
 const Schedule = page(() => import("./pages/schedule"), "default"), Wbs = page(() => import("./pages/schedule"), "Wbs");
-const CostReport = page(() => import("./pages/cost"), "CostReport"), Estimate = page(() => import("./pages/cost"), "Estimate");
+const CostReport = page(() => import("./pages/cost"), "CostReport"), Estimate = page(() => import("./pages/cost"), "Estimate"), CashFlow = page(() => import("./pages/cost"), "CashFlow");
 const Insights = page(() => import("./pages/intelligence"), "Insights"), Impact = page(() => import("./pages/intelligence"), "Impact"), Assistant = page(() => import("./pages/intelligence"), "Assistant");
 const org = () => import("./pages/org"), settings = () => import("./pages/settings");
 const Portfolio = page(org, "Portfolio"), MyWork = page(org, "MyWork"), Notifications = page(org, "Notifications"), SupplierPerformance = page(org, "SupplierPerformance"), Audit = page(org, "Audit");
@@ -55,7 +55,7 @@ const router = createBrowserRouter([{
     ] },
     { path: "/o/:orgId/p/:projectId", element: <WorkspaceLayout />, children: [
       { index: true, element: <Overview /> }, { path: "insights", element: <Insights /> }, { path: "impact", element: <Impact /> }, { path: "analytics", element: <Analytics /> }, { path: "assistant", element: <Assistant /> },
-      { path: "schedule/:recordId?", element: <Schedule /> }, { path: "wbs/:recordId?", element: <Wbs /> }, { path: "cost", element: <CostReport /> }, { path: "estimates/:estimateId", element: <Estimate /> },
+      { path: "schedule/:recordId?", element: <Schedule /> }, { path: "wbs/:recordId?", element: <Wbs /> }, { path: "cost", element: <CostReport /> }, { path: "cash-flow", element: <CashFlow /> }, { path: "estimates/:estimateId", element: <Estimate /> },
       { path: "site", element: <Site /> }, { path: "sync", element: <Sync /> }, { path: "settings", element: <ProjectSettings /> }, { path: "history", element: <Audit project /> }, { path: "r/:resource/:recordId?", element: <RegisterPage /> },
     ] },
     { path: "*", element: <NotFound /> },

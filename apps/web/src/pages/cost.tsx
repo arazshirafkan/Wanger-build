@@ -1,19 +1,20 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, FileInput, GitCompare, Plus, Sheet, Wallet } from "lucide-react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
-import { Refusal, saveTemplate } from "@/components/importing";
+import { exportItems, Refusal, saveTemplate } from "@/components/importing";
 import { RecordForm, useRefresh } from "@/components/form";
 import { Actions, RecordView, useRecord } from "@/components/record";
 import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Panel, Select, Status, TitleBlock, toast, Scroll } from "@/components/ui";
-import { BASE, get, type Page as List, post, query, type Rec } from "@/lib/api";
+import { get, type Page as List, post, query, type Rec } from "@/lib/api";
 import { date, dateTime, money, number, percent, quantity } from "@/lib/format";
 import { words } from "@/lib/i18n";
 import { recordUrl } from "@/lib/registers";
 import { useWorkspace } from "@/lib/session";
 import { Page } from "./shell";
 
+const Bars = lazy(() => import("@/components/charts"));
 const COLS = ["original", "approved_changes", "revised", "committed", "received", "actual", "paid", "forecast", "variance"] as const;
 /** Which ledger entries stand behind each figure. */
 const LEDGER: Record<string, string> = { committed: "commitment", received: "receipt", actual: "actual", paid: "payment" };
@@ -35,7 +36,7 @@ export function CostReport() {
   return (
     <Page>
       <TitleBlock title={t("Cost report")} cells={[[t("Currency"), currency], [t("Budget"), budget ? <Link key="b" className="text-blue-2 hover:underline" to={`${w.url}/r/budgets/${budget.id}`}>{t(words(budget.status))}</Link> : t("None")], [t("As of"), dateTime(as_of)]]}
-        actions={<Menu trigger={<Button><Download />{t("Export")}</Button>} items={(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: { xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f], onSelect: () => location.assign(`${BASE}${w.path}/cost-report/export?format=${f}`) }))} />} />
+        actions={<Menu trigger={<Button><Download />{t("Export")}</Button>} items={exportItems(`${w.path}/cost-report/export`, t)} />} />
       {!budget && <Notice tone="warn" className="mb-4">{t("There is no approved budget, so variances cannot be judged yet.")} <Link className="underline" to={`${w.url}/r/estimates`}>{t("Create one from an approved estimate")}</Link></Notice>}
       <Scroll className="sheet">
         {!rows.length ? <Empty title={t("No costs recorded yet")} action={<Button onClick={() => void go(`${w.url}/r/budgets`)}>{t("Open budgets")}</Button>}>{t("Budget lines, orders, receipts, invoices and payments all arrive here.")}</Empty> : (
@@ -67,6 +68,37 @@ function Ledger({ line, kind }: { line: string | null; kind: string }) {
       <tbody>{q.data.items.map((e: Rec) => <tr key={e.id} className="border-b align-top"><td className="py-2 whitespace-nowrap">{date(e.occurred_on)}</td><td className="px-2"><Link className="text-blue-2 hover:underline" to={recordUrl(w.orgUrl, w.projectId, e.source_type, e.source_id)}><bdi>{e.description}</bdi></Link>{e.reverses_id && <span className="ms-2 text-warn">{t("Reversal")}</span>}</td><td className="num px-2 text-end whitespace-nowrap">{money(e.amount, e.currency)}</td><td className="num px-2 text-end">{e.currency === project ? "–" : <span title={e.rate_source}>{number(e.exchange_rate, 6)}</span>}</td><td className="num text-end font-medium">{money(e.project_amount)}</td></tr>)}</tbody></table></Scroll>
     {q.data.total > 50 && <div className="mt-3 flex justify-end gap-2"><Button size="sm" disabled={page < 2} onClick={() => setPage(page - 1)}>{t("Previous")}</Button><Button size="sm" disabled={page * 50 >= q.data.total} onClick={() => setPage(page + 1)}>{t("Next")}</Button></div>}
   </>;
+}
+
+const FLOW = ["received", "due_in", "planned_in", "paid", "due_out", "planned_out"] as const;
+/** Money in and out by month. Everything ahead of today is calculated from records, and the page says how. */
+export function CashFlow() {
+  const { t, i18n } = useTranslation();
+  const w = useWorkspace();
+  const q = useQuery<Rec>({ queryKey: ["cash-flow", w.projectId], queryFn: () => get(`${w.path}/cash-flow`) });
+  if (q.error && !q.data) return <Page><Failed error={q.error} retry={() => void q.refetch()} /></Page>;
+  if (!q.data) return <Page><Loading rows={10} /></Page>;
+  const { months, totals, currency, position, lowest, retention_held: held, assumptions, currencies_without_rate: missing } = q.data;
+  const label = (m: string) => new Intl.DateTimeFormat(`${i18n.language}-u-ca-gregory`, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}T00:00:00Z`));
+  const sum = (r: Rec, ...keys: string[]) => keys.reduce((n, k) => n + Number(r[k]), 0);
+  const amount = (v: string, strong = false) => <span className={cn("num whitespace-nowrap", strong && Number(v) < 0 && "font-medium text-bad")}>{Number(v) ? money(v) : "–"}</span>;
+  return (
+    <Page>
+      <TitleBlock title={t("Cash flow")} cells={[[t("Currency"), currency], [t("Received less paid"), <bdi key="p" className="num">{money(position)}</bdi>], [t("Lowest point"), lowest ? <span key="l"><bdi className={cn("num", Number(lowest.amount) < 0 && "text-bad")}>{money(lowest.amount)}</bdi> ({label(lowest.month)})</span> : t("None")]]}
+        actions={<Menu trigger={<Button><Download />{t("Export")}</Button>} items={exportItems(`${w.path}/cash-flow/export`, t)} />} />
+      {missing.length > 0 && <Notice tone="warn" className="mb-4">{t("Amounts in {{currencies}} are missing, because no exchange rate is recorded.", { currencies: missing.join(", ") })} {w.can("org.settings") && <Link className="underline" to={`${w.orgUrl}/r/exchange_rates`}>{t("Add a rate")}</Link>}</Notice>}
+      {!months.length ? <div className="sheet"><Empty title={t("No money has moved yet")}>{t("Payments, approved invoices, issued orders and the approved budget appear here by month.")}</Empty></div> : <div className="space-y-4">
+        <Suspense fallback={<Loading rows={6} />}><Bars title={t("Money in and out by month")} labels={months.map((r: Rec) => label(r.month))} format={(v, axis) => money(v, axis ? null : currency, axis)}
+          series={[{ name: t("Money in"), values: months.map((r: Rec) => sum(r, "received", "due_in", "planned_in")) }, { name: t("Money out"), values: months.map((r: Rec) => sum(r, "paid", "due_out", "planned_out")) }]} /></Suspense>
+        <Scroll className="sheet"><table className="w-full"><thead><tr className="border-b border-ink"><th scope="col" className="cap sticky start-0 bg-sheet px-4 py-2.5 text-start">{t("Month")}</th>{[...FLOW, "net", "cumulative"].map((c) => <th key={c} scope="col" className="cap px-3 text-end">{t(words(c))}</th>)}</tr></thead>
+          <tbody>{months.map((r: Rec) => <tr key={r.month} className={cn("border-b hover:bg-hover", !r.is_future && "bg-ground/60")}><th scope="row" className="sticky start-0 bg-sheet px-4 py-2 text-start font-normal whitespace-nowrap">{label(r.month)}</th>{FLOW.map((c) => <td key={c} className="px-3 text-end">{amount(r[c])}</td>)}<td className="px-3 text-end">{amount(r.net, true)}</td><td className="px-3 text-end font-medium">{amount(r.cumulative, true)}</td></tr>)}</tbody>
+          <tfoot><tr className="border-t border-ink bg-ground font-semibold"><th scope="row" className="sticky start-0 bg-ground px-4 py-3 text-start">{t("Total")}</th>{FLOW.map((c) => <td key={c} className="px-3 text-end">{amount(totals[c])}</td>)}<td colSpan={2} /></tr></tfoot></table></Scroll>
+        <Panel title={t("How to read this page")}><div className="space-y-3 px-4 py-3">
+          {(Number(held.payable) > 0 || Number(held.receivable) > 0) && <p>{t("Retention not yet released: {{payable}} held from others, {{receivable}} held from us.", { payable: money(held.payable, currency), receivable: money(held.receivable, currency) })}</p>}
+          <ul className="list-disc space-y-1 ps-5 text-soft">{assumptions.map((a: string) => <li key={a}>{t(a)}</li>)}</ul></div></Panel>
+      </div>}
+    </Page>
+  );
 }
 
 /** Bill of quantities editor for one estimate. */
@@ -111,7 +143,7 @@ export function Estimate() {
             ...((others.data?.total ?? 0) > 1 ? [{ label: t("Compare with another estimate"), icon: <GitCompare />, onSelect: () => setComparing(true) }] : []),
             ...(!draft && w.can("estimating.write") ? [{ label: t("Create a new revision"), icon: <Plus />, onSelect: () => run.mutate(async () => { const r = await post(`${base}/revise`); await refresh(); void go(`${w.url}/estimates/${r.id}`); }) }] : []),
             ...(e.status === "approved" && w.can("cost.write") ? [{ label: t("Create the project budget"), icon: <Wallet />, onSelect: () => { setProblem(null); setGroup("section"); } }] : []),
-            null, ...(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: `${t("Export")}: ${{ xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f]}`, icon: <Download />, onSelect: () => location.assign(`${BASE}${base}/export?format=${f}`) })),
+            null, ...exportItems(`${base}/export`, t, `${t("Export")}: `),
           ]} />
         </>} />
       <input ref={file} type="file" hidden accept=".csv,.xlsx" onChange={(x) => { const f = x.target.files?.[0]; x.target.value = ""; if (f) importFile(f); }} />

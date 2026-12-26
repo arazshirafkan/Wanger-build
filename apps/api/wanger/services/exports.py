@@ -18,6 +18,7 @@ from openpyxl.utils import get_column_letter
 from ..core.errors import Invalid
 from ..core.storage import guard_zip
 from ..core.units import UNIT_CODES
+from . import labels
 
 FONTS = Path(__file__).parent.parent / "assets"
 TYPES = {"csv": "text/csv; charset=utf-8", "pdf": "application/pdf",
@@ -40,10 +41,12 @@ def to_csv(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> bytes:
     return out.getvalue().encode("utf-8-sig")
 
 
-def to_xlsx(title: str, header: Sequence[str], rows: Iterable[Sequence[Any]], notes: Sequence[str] = ()) -> bytes:
+def to_xlsx(title: str, header: Sequence[str], rows: Iterable[Sequence[Any]], notes: Sequence[str] = (),
+            language: str = "en") -> bytes:
     book = Workbook()
     sheet = book.active
     assert sheet is not None
+    sheet.sheet_view.rightToLeft = language in labels.RTL
     sheet.title = "".join(c for c in title if c not in r"[]:*?/\ ")[:31] or "Export"
     sheet.append(list(header))
     for cell in sheet[1]:
@@ -77,8 +80,11 @@ def _number(value: Decimal) -> str:
 
 
 def to_pdf(title: str, subtitle: str, header: Sequence[str], rows: Iterable[Sequence[Any]],
-           widths: Sequence[int], notes: Sequence[str] = ()) -> bytes:
+           widths: Sequence[int], notes: Sequence[str] = (), language: str = "en") -> bytes:
     """Landscape table. Text is shaped with HarfBuzz, so Persian and Arabic join and order correctly."""
+    if language in labels.RTL:  # the first column belongs on the right
+        header, widths = list(reversed(header)), list(reversed(widths))
+        rows = [list(reversed(row)) for row in rows]
     pdf = FPDF(orientation="L", format="A4")
     pdf.add_font("V", "", str(FONTS / "Vazirmatn-Regular.ttf"))
     pdf.add_font("V", "B", str(FONTS / "Vazirmatn-Bold.ttf"))
@@ -90,7 +96,7 @@ def to_pdf(title: str, subtitle: str, header: Sequence[str], rows: Iterable[Sequ
     pdf.cell(0, 8, title, new_x="LMARGIN", new_y="NEXT", align="R" if _rtl(title) else "L")
     pdf.set_font("V", "", 9)
     pdf.set_text_color(90, 100, 110)
-    pdf.multi_cell(0, 5, subtitle, new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 5, subtitle, new_x="LMARGIN", new_y="NEXT", align="R" if _rtl(subtitle) else "L")
     pdf.ln(3)
     pdf.set_text_color(20, 24, 28)
     pdf.set_font("V", "", 8)
@@ -110,13 +116,13 @@ def to_pdf(title: str, subtitle: str, header: Sequence[str], rows: Iterable[Sequ
 
 
 def render(kind: str, title: str, subtitle: str, header: Sequence[str], rows: Sequence[Sequence[Any]],
-           widths: Sequence[int], notes: Sequence[str] = ()) -> bytes:
+           widths: Sequence[int], notes: Sequence[str] = (), language: str = "en") -> bytes:
     if kind == "csv":
         return to_csv(header, rows)
     if kind == "xlsx":
-        return to_xlsx(title, header, rows, notes)
+        return to_xlsx(title, header, rows, notes, language)
     if kind == "pdf":
-        return to_pdf(title, subtitle, header, rows, widths, notes)
+        return to_pdf(title, subtitle, header, rows, widths, notes, language)
     raise Invalid("Choose csv, xlsx or pdf")
 
 
@@ -146,7 +152,10 @@ def read_table(file: IO[bytes], name: str, required: set[str], accepted: set[str
         raise Invalid("Upload a .csv or .xlsx file")
     if len(table) < 2:
         raise Invalid("The file has no data rows")
-    header = [str(h or "").strip().lower().replace(" ", "_") for h in table[0]]
+    # A file exported in any language can be imported again.
+    known = {labels.label(lang, c).lower(): c for lang in labels.LANGUAGES for c in accepted}
+    given = [str(h or "").strip().lower() for h in table[0]]
+    header = [known.get(h, h.replace(" ", "_")) for h in given]
     if required - set(header):
         raise Invalid(f"The first row is missing these columns: {', '.join(sorted(required - set(header)))}",
                       details={"accepted": sorted(accepted)})

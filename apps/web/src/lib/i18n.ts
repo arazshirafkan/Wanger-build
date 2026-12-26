@@ -2,6 +2,7 @@
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 import fa from "@/locales/fa.json";
+import labels from "@/locales/labels.json";
 
 export const LANGUAGES = [
   { code: "en", name: "English", dir: "ltr" },
@@ -12,7 +13,34 @@ const saved = typeof localStorage !== "undefined" ? localStorage.getItem("wanger
 const browser = typeof navigator !== "undefined" ? navigator.language.slice(0, 2) : "en";
 const supported = (code: string | null) => LANGUAGES.some((l) => l.code === code);
 
+/** Server messages that carry values, such as a record number and its status. Their patterns, with {{p0}} and {{p1}}, are ordinary keys. */
+const tables: Record<string, Record<string, string>> = { fa };
+const patterns: Record<string, [RegExp, string][]> = {};
+const found = new Map<string, string>();
+export function translateMessage(message: string, language: string): string {
+  const table = tables[language];
+  if (!table || table[message]) return table?.[message] ?? message;
+  const id = `${language}:${message}`;
+  if (found.has(id)) return found.get(id)!;
+  // The longest pattern first, because a short one can match too much.
+  patterns[language] ??= Object.entries(table).filter(([k]) => k.includes("{{p0}}")).sort(([a], [b]) => b.length - a.length)
+    .map(([k, v]) => [new RegExp(`^${k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\{p\d\}\}/g, "(.+?)")}$`, "s"), v]);
+  let out = message;
+  for (const [pattern, text] of patterns[language]) {
+    const m = pattern.exec(message);
+    if (!m) continue;
+    out = text.replace(/\{\{p(\d)\}\}/g, (_, n: string) => { const v = m[Number(n) + 1]!.replace(/^'(.*)'$/, "$1"); return table[words(v)] ?? `\u2068${v}\u2069`; });
+    break;
+  }
+  if (found.size > 500) found.clear();
+  found.set(id, out);
+  return out;
+}
+i18next.use({ type: "postProcessor", name: "server", process: (value: string, key: string | string[], _: unknown, translator: { language: string }) =>
+  (typeof value === "string" && value === String(key) ? translateMessage(value, translator.language) : value) });
+
 void i18next.use(initReactI18next).init({
+  postProcess: ["server"],
   resources: { fa: { translation: fa } },
   lng: supported(saved) ? saved! : supported(browser) ? browser : "en",
   fallbackLng: false, keySeparator: false, nsSeparator: false, returnEmptyString: false,
@@ -28,14 +56,8 @@ i18next.on("languageChanged", (code) => { localStorage.setItem("wanger-language"
 
 export const setLanguage = (code: string) => { if (supported(code) && code !== i18next.language) void i18next.changeLanguage(code); };
 
-const SPECIAL: Record<string, string> = {
-  rfis: "RFIs", rfi_id: "RFI", rfqs: "RFQs", rfq_id: "RFQ", work_items: "Work breakdown", work_item_id: "WBS element", not_before: "Start no earlier than",
-  suppliers: "Companies", supplier_id: "Company", people: "People", ai: "AI", FS: "Finish to start", SS: "Start to start",
-  FF: "Finish to finish", SF: "Start to finish", url: "URL", activity_dependencies: "Dependencies", document_revisions: "Revisions",
-  catalog_items: "Price catalogue", checklist_templates: "Checklists", project_memberships: "Project team", non_conformances: "Non-conformances",
-  temperature_c: "Temperature °C", schedule_baselines: "Baselines", project_risks: "Risks", drawing_id: "Drawing", created_by_id: "Created by",
-  estimate_lines: "BoQ items", sha256: "Checksum", org: "Organization", contract_obligations: "Obligations", correspondence: "Correspondence",
-};
+/** Labels that cannot be derived from the identifier. The API reads a copy of this file for its exports. */
+const SPECIAL: Record<string, string> = labels;
 /** Readable English for an API identifier, ready to be passed to t(). */
 export function words(name: string): string {
   if (SPECIAL[name]) return SPECIAL[name];

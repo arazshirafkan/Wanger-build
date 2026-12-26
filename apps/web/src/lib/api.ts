@@ -44,6 +44,20 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return json as T;
 }
 
+/** A file from the API with the name the server gave it. */
+export async function fetchFile(path: string): Promise<{ blob: Blob; name: string }> {
+  let response: Response;
+  try { response = await fetch(BASE + path, { credentials: "same-origin", headers: { "X-Wanger-Client": "web" } }); } catch { throw new NetworkError("No connection to the server"); }
+  if (!response.ok) {
+    const e = (await response.json().catch(() => null))?.error;
+    if (!e && response.status >= 502) throw new NetworkError("The server is not reachable");
+    if (response.status === 401) listeners.forEach((fn) => fn());
+    throw new ApiError(response.status, e?.code ?? "error", e?.message ?? `HTTP ${response.status}`, e?.details, e?.request_id);
+  }
+  const name = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("content-disposition") ?? "")?.[1];
+  return { blob: await response.blob(), name: name ? decodeURIComponent(name) : "export" };
+}
+
 export const get = <T = any>(path: string) => api<T>("GET", path);
 export const post = <T = any>(path: string, body: unknown = {}) => api<T>("POST", path, body);
 export const patch = <T = any>(path: string, body: unknown) => api<T>("PATCH", path, body);

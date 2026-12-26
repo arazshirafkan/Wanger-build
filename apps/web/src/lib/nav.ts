@@ -13,10 +13,10 @@ const reg = (...names: string[]) => names.map((n) => ({ label: words(n), to: `r/
 export const PROJECT_NAV: NavGroup[] = [
   { label: "Overview", icon: Gauge, items: [{ label: "Project overview", to: "" }, { label: "Insights", to: "insights" }, { label: "What if", to: "impact" }, { label: "Analytics", to: "analytics" }, { label: "Assistant", to: "assistant", need: "ai.use" }] },
   { label: "Planning", icon: CalendarRange, items: [{ label: "Schedule", to: "schedule", need: "planning.read" }, ...reg("activities"), { label: "Work breakdown", to: "wbs", need: "planning.read" }, ...reg("tasks", "progress_reports", "project_phases", "activity_dependencies", "schedule_baselines")] },
-  { label: "Cost", icon: Coins, items: [{ label: "Cost report", to: "cost", need: "cost.read" }, ...reg("estimates", "budgets", "budget_revisions", "expenses", "invoices", "payments")] },
+  { label: "Cost", icon: Coins, items: [{ label: "Cost report", to: "cost", need: "cost.read" }, { label: "Cash flow", to: "cash-flow", need: "cost.read" }, ...reg("estimates", "budgets", "budget_revisions", "expenses", "invoices", "payments", "retention_releases")] },
   { label: "Procurement", icon: Truck, items: reg("purchase_requests", "rfqs", "quotations", "purchase_orders", "deliveries") },
   { label: "Site", icon: HardHat, items: [{ label: "Site today", to: "site", need: "site.read" }, ...reg("daily_reports", "goods_receipts", "site_observations", "assignments", "timesheets"), { label: "Sync centre", to: "sync" }] },
-  { label: "Documents", icon: FileStack, items: [...reg("documents", "rfis", "submittals", "correspondence")] },
+  { label: "Documents", icon: FileStack, items: [...reg("documents", "transmittals", "rfis", "submittals", "model_issues", "correspondence")] },
   { label: "Quality and safety", icon: ClipboardCheck, items: reg("inspections", "defects", "non_conformances", "corrective_actions", "hazards", "incidents") },
   { label: "Contracts", icon: ScrollText, items: reg("contracts", "contract_obligations", "change_orders", "claims") },
   { label: "Risk", icon: ShieldAlert, items: reg("project_risks") },

@@ -376,8 +376,10 @@ def record_payment(ctx: Ctx, pay: Payment, _lines: dict, is_new: bool) -> None:
         raise Invalid(f"{inv.currency} does not have that many decimal places")
     outstanding, held = payable_now(inv), inv.retention_amount - inv.retention_released
     if pay.amount > outstanding:
-        raise Invalid(f"The payment exceeds the outstanding {outstanding:.2f} {inv.currency}"
-                      + (f"; {held:.2f} is held as retention" if held else ""), code="overpayment")
+        if held:
+            raise Invalid(f"The payment exceeds the outstanding {outstanding:.2f} {inv.currency}. "
+                          f"{held:.2f} is held as retention.", code="overpayment")
+        raise Invalid(f"The payment exceeds the outstanding {outstanding:.2f} {inv.currency}", code="overpayment")
     inv.paid_amount += pay.amount
     if inv.direction != "payable":
         return

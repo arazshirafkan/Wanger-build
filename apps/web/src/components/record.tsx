@@ -4,7 +4,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ApiError, BASE, del, type Detail, get, NetworkError, type Page, post, query, type Rec } from "@/lib/api";
-import { dateTime, fileSize } from "@/lib/format";
+import { date, dateTime, fileSize, money, number } from "@/lib/format";
 import { words } from "@/lib/i18n";
 import { enqueue, enqueueFile, useQueue } from "@/lib/offline";
 import { CHILDREN, columnsOf, recordUrl, SORT } from "@/lib/registers";
@@ -128,6 +128,8 @@ export function RecordView({ resource, id, onClose, page }: { resource: Resource
           { value: "details", label: t("Details"), content: <>{page}{details}</> },
           ...(resource.name === "documents" ? [{ value: "revisions", label: t("Revisions"), content: <Revisions documentId={id} /> }] : []),
           ...(resource.name === "purchase_orders" ? [{ value: "match", label: t("Order, receipt, invoice"), content: <Matching orderId={id} /> }] : []),
+          ...(resource.name === "contracts" ? [{ value: "statement", label: t("Statement"), content: <Statement contractId={id} /> }] : []),
+          ...(resource.name === "model_issues" ? [{ value: "model", label: t("From the model"), content: <ModelTopic data={record.bcf} guid={record.guid} /> }] : []),
           ...(resource.name === "rfqs" ? [{ value: "bids", label: t("Compare offers"), content: <BidComparison rfqId={id} /> }] : []),
           ...children.map(([n, fk]) => ({ value: n, label: t(words(n)), content: <Children resource={w.meta.resources[n]!} filter={{ [fk]: id }} parentStatus={record.status} /> })),
           ...(project ? [
@@ -144,7 +146,7 @@ export function RecordView({ resource, id, onClose, page }: { resource: Resource
 
 function Facts({ resource, record, refs }: { resource: ResourceMeta; record: Rec; refs: Record<string, string> }) {
   const { t } = useTranslation();
-  const shown = resource.fields.filter((f) => f.name !== "status" && record[f.name] !== null && record[f.name] !== "" && !(f.kind === "json" && !Object.keys(record[f.name] ?? {}).length) && !(Array.isArray(record[f.name]) && !record[f.name].length));
+  const shown = resource.fields.filter((f) => f.name !== "status" && f.name !== "bcf" && f.name !== "guid" && record[f.name] !== null && record[f.name] !== "" && !(f.kind === "json" && !Object.keys(record[f.name] ?? {}).length) && !(Array.isArray(record[f.name]) && !record[f.name].length));
   return (
     <>
       <dl className="grid gap-x-6 gap-y-3.5 sm:grid-cols-2">
@@ -214,6 +216,39 @@ function Matching({ orderId }: { orderId: string }) {
         {cols.map((c) => <th key={c} scope="col" className="cap border-b border-ink px-2 text-end">{t(words(c))}</th>)}{amounts.map((c) => <th key={c} scope="col" className="cap border-b border-ink px-2 text-end">{t(`${words(c)} value`)}</th>)}<th scope="col" className="cap border-b border-ink ps-2 text-start">{t("Status")}</th></tr></thead>
         <tbody>{q.data.map((r) => <tr key={r.line_id} className="border-b"><td className="py-2"><bdi>{r.description}</bdi> ({r.unit})</td>{[...cols, ...amounts].map((c) => <td key={c} className="px-2 text-end"><Value name={c} record={r} fields={f} refs={{}} /></td>)}<td className="ps-2"><Status value={r.status} /></td></tr>)}</tbody></table>
     </Scroll>
+  );
+}
+
+/** What a contract is worth now, and how much of it is billed, held and paid. */
+function Statement({ contractId }: { contractId: string }) {
+  const { t } = useTranslation();
+  const w = useWorkspace();
+  const q = useQuery<Rec>({ queryKey: ["statement", contractId], queryFn: () => get(`${w.path}/contracts/${contractId}/statement`) });
+  if (!q.data) return q.error ? <Failed error={q.error} /> : <Loading rows={6} />;
+  const s = q.data, late = Number(s.billed) > Number(s.revised);
+  const row = (label: string, value: string, strong = false) => <div key={label} className={`flex justify-between gap-4 border-b py-2 ${strong ? "font-semibold" : ""}`}><dt>{t(label)}</dt><dd className="num whitespace-nowrap">{money(value, s.currency)}</dd></div>;
+  return (
+    <div className="space-y-5 px-5 py-4">
+      {late && <Notice tone="bad">{t("This contract is billed beyond its value.")}</Notice>}
+      {s.invoices_in_other_currencies > 0 && <Notice tone="warn">{t("{{n}} invoices in another currency are not included.", { n: number(s.invoices_in_other_currencies) })}</Notice>}
+      <dl>{row("Original value", s.original)}{row("Approved changes", s.approved_changes)}{row("Current value", s.revised, true)}{Number(s.pending_changes) !== 0 && row("Changes waiting for a decision", s.pending_changes)}</dl>
+      <dl>{row("Billed before tax", s.billed)}{row("Left to bill", s.to_bill, true)}</dl>
+      <dl>{row("Tax", s.tax)}{row("Paid", s.paid)}{row("Retention held", s.retention_held)}{row("Can be paid now", s.payable_now, true)}</dl>
+      {s.end_date && <p className="text-soft">{s.approved_days ? t("Approved changes add {{days}} calendar days: from {{from}} to {{to}}, if the contract allows it.", { days: number(s.approved_days), from: date(s.end_date), to: date(s.revised_end_date) }) : t("Ends on {{date}}.", { date: date(s.end_date) })}</p>}
+    </div>
+  );
+}
+
+/** What another program said about a model issue. Comments written here are on the activity tab. */
+function ModelTopic({ data, guid }: { data: Rec; guid: string }) {
+  const { t } = useTranslation();
+  const facts: [string, ReactNode][] = [["Author", data.author], ["Created", data.created && dateTime(data.created)], ["Assigned to", data.assigned_to], ["Labels", data.labels?.join(", ")], ["Identifier", <code key="g" dir="ltr">{guid}</code>]];
+  return (
+    <div className="space-y-5 px-5 py-4">
+      <dl className="grid gap-3 sm:grid-cols-2">{facts.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="cap">{t(k)}</dt><dd className="[overflow-wrap:anywhere]"><bdi>{v}</bdi></dd></div>)}</dl>
+      {data.elements?.length > 0 && <div><h3>{t("Model elements (IFC GlobalId)")}</h3><p dir="ltr" className="mt-1 font-mono text-[13px] [overflow-wrap:anywhere]">{data.elements.join("  ")}</p></div>}
+      <div><h3 className="mb-2">{t("Comments from the file")}</h3>{!data.comments?.length ? <p className="text-soft">{t("Nothing recorded here yet.")}</p> : data.comments.map((c: Rec, i: number) => <div key={i} className="mb-3 border-s-2 border-rule ps-3"><p className="cap"><bdi>{c.author ?? "–"}</bdi>{c.date && <>, {dateTime(c.date)}</>}</p><p className="whitespace-pre-wrap" dir="auto">{c.text}</p></div>)}</div>
+    </div>
   );
 }
 

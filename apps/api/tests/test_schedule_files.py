@@ -19,11 +19,13 @@ def upload(who, text, expect=201, name="plan.csv"):
     return who.p("POST", "/schedule/import", expect=expect, files={"file": (name, text.encode())})
 
 
-def test_import_links_and_round_trip():
+@pytest.mark.parametrize("language", ["en", "fa"])
+def test_import_links_and_round_trip(language):
     w = World()
     pm = w.owner
     pm.new("work_items", code="1", name="Ground")
-    assert upload(pm, GOOD) == {"imported": 4, "dependencies": 5}
+    r = upload(pm, GOOD)
+    assert (r["imported"], r["dependencies"], r["warnings"]) == (4, 5, [])
     view = pm.p("GET", "/schedule")
     code = {a["id"]: a["code"] for a in view["activities"]}
     links = {(code[d["predecessor_id"]], code[d["successor_id"]], d["kind"], d["lag_days"]) for d in view["dependencies"]}
@@ -31,13 +33,13 @@ def test_import_links_and_round_trip():
                      ("A20", "M1", "FS", 0), ("BFF", "M1", "FS", -1)}
     assert next(a for a in view["activities"] if a["code"] == "M1")["is_milestone"]
     text = pm.p("GET", "/schedule/export?format=csv").text.lstrip("\ufeff")
-    assert {r["code"]: r["wbs_code"] for r in csv.DictReader(io.StringIO(text))}["A20"] == "1"
+    assert {r["Code"]: r["WBS code"] for r in csv.DictReader(io.StringIO(text))}["A20"] == "1"
 
     copy = World()  # what one project exports, another imports unchanged
     copy.owner.new("work_items", code="1", name="Ground")
-    upload(copy.owner, text)
+    upload(copy.owner, pm.p("GET", f"/schedule/export?format=csv&language={language}").text.lstrip("\ufeff"))
     again = copy.owner.p("GET", "/schedule/export?format=csv").text.lstrip("\ufeff")
-    keep = ("code", "name", "duration_days", "predecessors", "wbs_code", "start", "finish", "total_float")
+    keep = ("Code", "Name", "Duration days", "Predecessors", "WBS code", "Start", "Finish", "Total float")
     a, b = ([{k: r[k] for k in keep} for r in csv.DictReader(io.StringIO(x))] for x in (text, again))
     assert a == b
     assert pm.o("GET", "/audit")["items"][0]["action"] == "imported"

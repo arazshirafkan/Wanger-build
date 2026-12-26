@@ -21,3 +21,13 @@ it("sets language and direction on the document", async () => {
     expect(document.documentElement).toHaveAttribute("dir", code === "fa" ? "rtl" : "ltr");
   }
 });
+
+it("translates server messages that carry values", async () => {
+  await i18next.changeLanguage("fa");
+  expect(i18next.t("PO-0004 is closed. Goods can only be received against an issued order.")).toMatch(/^\u2068PO-0004\u2069 در وضعیت بسته/);
+  expect(i18next.t("predecessors: 'Z9' is not an activity")).toContain("\u2068Z9\u2069");
+  expect(i18next.t("Something nobody translated")).toBe("Something nobody translated");
+  await i18next.changeLanguage("en");
+  expect(i18next.t("{{n}} selected", { n: 3 })).toBe("3 selected");
+  expect(i18next.t("PO-0004 is closed")).toBe("PO-0004 is closed");
+});

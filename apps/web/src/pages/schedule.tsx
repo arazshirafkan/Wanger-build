@@ -4,11 +4,11 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
 import { RecordForm, useRefresh } from "@/components/form";
-import { Refusal, saveTemplate } from "@/components/importing";
+import { exportItems, Refusal, saveFile, saveTemplate } from "@/components/importing";
 import { DateInput } from "@/components/inputs";
 import { RecordView } from "@/components/record";
 import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Select, TitleBlock, toast } from "@/components/ui";
-import { BASE, get, type Page as List, post, put, type Rec } from "@/lib/api";
+import { get, type Page as List, post, put, type Rec } from "@/lib/api";
 import { addDays, date, dayMonth, daysBetween, number, percent, region, signed } from "@/lib/format";
 import { useWorkspace } from "@/lib/session";
 import { Page } from "./shell";
@@ -41,6 +41,7 @@ export default function Schedule() {
   const [day, setDay] = useState("");
   const [problem, setProblem] = useState<unknown>(null);
   const [refused, setRefused] = useState<unknown>(null);
+  const [trial, setTrial] = useState<Rec | null>(null), [sending, setSending] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 700 });
@@ -72,20 +73,36 @@ export default function Schedule() {
   const saveDate = async () => {
     try { await put(`${w.path}/schedule/data-date`, { data_date: day || null }); await refresh(); setDialog(null); toast(t("Schedule recalculated")); } catch (e) { setProblem(e); }
   };
-  const importFile = async (f: File) => {
-    const form = new FormData(); form.set("file", f);
-    try { const r = await post(`${w.path}/schedule/import`, form); setRefused(null); await refresh(); toast(t("{{n}} activities imported", { n: number(r.imported) })); } catch (e) { setRefused(e); }
+  // The first pass changes nothing: it shows what would be created and where the file cannot be followed exactly.
+  const importFile = async (f: File, preview = true) => {
+    const form = new FormData(); form.set("file", f); form.set("preview", String(preview));
+    setSending(true);
+    try {
+      const r = await post(`${w.path}/schedule/import`, form);
+      setRefused(null); setTrial(preview ? { file: f, ...r } : null);
+      if (!preview) { await refresh(); toast(t("{{n}} activities imported", { n: number(r.imported) })); }
+    } catch (e) { setTrial(null); setRefused(e); }
+    setSending(false);
   };
   return (
     <Page>
       <TitleBlock title={t("Schedule")} cells={[[t("Data date"), <button key="d" type="button" disabled={!can} className="border-b-3 border-mark enabled:hover:text-blue-2" onClick={() => { setDay(s.data_date ?? ""); setProblem(null); setDialog("date"); }}>{s.data_date ? date(s.data_date) : t("Not set")}</button>],
         [t("Forecast finish"), date(s.forecast_finish)], [t("Target"), <span key="t">{date(s.target_finish)}{!!s.days_after_target && <span className={cn("num ms-1.5", s.days_after_target > 0 ? "text-bad" : "text-good")}>{signed(s.days_after_target)}</span>}</span>], [t("Critical"), `${number(s.critical_count)} / ${number(s.activity_count)}`]]}
         actions={<>{can && <><Button kind="primary" onClick={() => setDialog("activity")}><Plus />{t("Activity")}</Button><Button onClick={() => setDialog("link")}><Link2 />{t("Dependency")}</Button>{w.can("planning.approve") && <Button onClick={() => setDialog("baseline")}><Save />{t("Baseline")}</Button>}</>}<Menu trigger={<Button>{t("More")}</Button>} items={[
-          ...(can ? [{ label: t("Import activities (CSV or Excel)"), icon: <FileInput />, onSelect: () => file.current?.click() }, { label: t("Download the import template"), icon: <Download />, onSelect: () => saveTemplate("schedule-template.csv", "code,name,duration_days,milestone,predecessors,not_before,deadline,wbs_code") }, null] : []),
-          ...(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: `${t("Export")}: ${{ xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f]}`, icon: <Download />, onSelect: () => location.assign(`${BASE}${w.path}/schedule/export?format=${f}`) })),
+          ...(can ? [{ label: t("Import a schedule"), icon: <FileInput />, onSelect: () => file.current?.click() }, { label: t("Download the import template"), icon: <Download />, onSelect: () => saveTemplate("schedule-template.csv", "code,name,duration_days,milestone,predecessors,not_before,deadline,wbs_code") }, null] : []),
+          ...exportItems(`${w.path}/schedule/export`, t, `${t("Export")}: `), { label: `${t("Export")}: Microsoft Project (XML)`, icon: <Download />, onSelect: () => void saveFile(`${w.path}/schedule/export/msproject`) },
         ]} /></>} />
-      <input ref={file} type="file" hidden accept=".csv,.xlsx" onChange={(x) => { const f = x.target.files?.[0]; x.target.value = ""; if (f) void importFile(f); }} />
+      <input ref={file} type="file" hidden accept=".csv,.xlsx,.xml,.xer" aria-label={t("Import a schedule")} onChange={(x) => { const f = x.target.files?.[0]; x.target.value = ""; if (f) void importFile(f); }} />
       {refused !== null && <Refusal error={refused} />}
+      {sending && !trial && <Notice className="mb-4">{t("Reading the file")}</Notice>}
+      <Dialog open={!!trial} onClose={() => setTrial(null)} title={t("Import this schedule?")} footer={<><Button onClick={() => setTrial(null)}>{t("Cancel")}</Button><Button kind="primary" busy={sending} onClick={() => void importFile(trial!.file, false)}>{t("Import")}</Button></>}>
+        {trial && <div className="space-y-4">
+          <p><bdi className="font-medium">{trial.file.name}</bdi></p>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{([["Activities", number(trial.imported)], ["Dependencies", number(trial.dependencies)], ["New WBS elements", number(trial.work_items)], ["Forecast finish", date(trial.finish)]] as const).map(([k, v]) => <div key={k}><dt className="cap">{t(k)}</dt><dd className="num text-lg">{v}</dd></div>)}</dl>
+          {trial.warnings.length > 0 ? <Notice tone="warn"><p className="font-medium">{t("The result differs from the file in these points:")}</p><ul className="mt-1 list-disc space-y-0.5 ps-5">{trial.warnings.map((x: Rec) => <li key={x.code}>{t(x.message, { n: number(x.params.n) })}{x.examples.length > 0 && <>: <bdi>{x.examples.join(", ")}</bdi></>}</li>)}</ul></Notice> : <Notice tone="good">{t("Everything in the file can be taken over.")}</Notice>}
+          <p className="text-soft">{t("Dates are calculated again with the calendar of this organization. Existing activities are not changed.")}</p>
+        </div>}
+      </Dialog>
       {d.warnings.length > 0 && (
         <details className="mb-3 rounded-[3px] bg-warn-bg px-3 py-2 text-warn"><summary className="cursor-pointer"><TriangleAlert className="me-1.5 inline size-4" aria-hidden />{t("Points to check in the logic: {{n}}", { n: number(d.warnings.length) })}</summary>
           <ul className="mt-2 list-disc space-y-0.5 ps-6">{d.warnings.slice(0, 30).map((x: Rec, i: number) => <li key={i}><bdi>{x.activity}</bdi>: {t(WARNINGS[x.code] ?? x.code)}</li>)}</ul></details>

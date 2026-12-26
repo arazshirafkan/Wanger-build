@@ -19,6 +19,8 @@ export const COLUMNS: Record<string, string> = {
   budget_revisions: "number title status approved_at change_order_id",
   expenses: "number description expense_date category amount currency status budget_line_id",
   invoices: "number supplier_reference direction supplier_id invoice_date due_date total paid_amount currency status",
+  retention_releases: "number invoice_id amount reason status",
+  transmittals: "number subject recipient purpose sent_at status", model_issues: "number title kind priority assignee_id due_date status",
   payments: "number invoice_id paid_on amount method status",
   suppliers: "name kind trade country status email phone", materials: "code name category unit lead_time_days",
   purchase_requests: "number title needed_by status created_by_id", rfqs: "number title due_date status",
@@ -51,9 +53,9 @@ export const columnsOf = (r: ResourceMeta) =>
 /** Registers shown inside a record, with the field that points back to it. */
 export const CHILDREN: Record<string, [string, string][]> = {
   rfis: [["rfi_responses", "rfi_id"]], budgets: [["budget_lines", "budget_id"]],
-  contracts: [["contract_obligations", "contract_id"], ["change_orders", "contract_id"], ["claims", "contract_id"], ["correspondence", "contract_id"]],
+  contracts: [["invoices", "contract_id"], ["contract_obligations", "contract_id"], ["change_orders", "contract_id"], ["claims", "contract_id"], ["correspondence", "contract_id"]],
   rfqs: [["quotations", "rfq_id"]], purchase_orders: [["deliveries", "purchase_order_id"], ["goods_receipts", "purchase_order_id"], ["invoices", "purchase_order_id"]],
-  invoices: [["payments", "invoice_id"]], inspections: [["defects", "inspection_id"], ["non_conformances", "inspection_id"]],
+  invoices: [["payments", "invoice_id"], ["retention_releases", "invoice_id"]], inspections: [["defects", "inspection_id"], ["non_conformances", "inspection_id"]],
   non_conformances: [["corrective_actions", "non_conformance_id"]], incidents: [["corrective_actions", "incident_id"]],
   hazards: [["corrective_actions", "hazard_id"]], people: [["certifications", "person_id"]],
   activities: [["progress_reports", "activity_id"], ["tasks", "activity_id"], ["assignments", "activity_id"]],

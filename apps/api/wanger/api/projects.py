@@ -1,6 +1,7 @@
 """Project endpoints that are more than a register: schedule, cost, files, intelligence, AI and sync."""
 
 import datetime as dt
+import io
 import re
 import tempfile
 import uuid
@@ -34,13 +35,33 @@ from ..core.resource import (
 )
 from ..core.resource import _approvers as approvers
 from ..core.storage import INLINE, get_storage, receive
-from ..services import ai, cashflow, estimating, exports, files, finance, graph, intelligence, schedule, sync
+from ..services import (
+    ai,
+    bcf,
+    cashflow,
+    estimating,
+    exports,
+    files,
+    finance,
+    graph,
+    intelligence,
+    labels,
+    planfiles,
+    schedule,
+    sync,
+)
+from ..services.labels import label, tr
 from .deps import OrgCtx, ProjectCtx, reply
 from .orgs import history_rows
 
 router = APIRouter(prefix="/orgs/{org_id}/projects/{project_id}")
 _IN = ConfigDict(extra="forbid", str_strip_whitespace=True)
 Format = Literal["csv", "xlsx", "pdf"]
+Language = Annotated[Literal["en", "fa"] | None, Query(description="Defaults to the language of your account")]
+
+
+def reader(ctx: Ctx, language: str | None) -> str:
+    return language or (ctx.user.locale if ctx.user.locale in labels.LANGUAGES else "en")
 
 
 def download(content: bytes, name: str, kind: str) -> Response:
@@ -251,8 +272,9 @@ def set_data_date(body: DataDate, ctx: ProjectCtx):
 
 
 @router.get("/schedule/export", tags=["Schedule"])
-def export_schedule(ctx: ProjectCtx, format: Format = "csv"):
+def export_schedule(ctx: ProjectCtx, format: Format = "csv", language: Language = None):
     """Uses the columns that the import accepts, followed by the calculated dates."""
+    lang = reader(ctx, language)
     ctx.require("planning.read")
     assert ctx.project
     acts, deps = schedule.load(ctx)
@@ -264,40 +286,82 @@ def export_schedule(ctx: ProjectCtx, format: Format = "csv"):
             codes[d.predecessor_id] + ("" if plain else f" {d.kind}{d.lag_days:+d}" if d.lag_days else f" {d.kind}"))
     wbs = dict(ctx.db.execute(select(m.WorkItem.id, m.WorkItem.code).where(
         m.WorkItem.project_id == ctx.project_id)).tuples().all())
-    header = [*exports.SCHEDULE_COLUMNS, "start", "finish", "total_float", "critical", "percent_complete"]
+    header = [label(lang, c) for c in (*exports.SCHEDULE_COLUMNS, "start", "finish", "total_float", "is_critical",
+                                       "percent_complete")]
     rows = [[a.code, a.name, a.duration_days, "yes" if a.is_milestone else "", "; ".join(sorted(before.get(a.id, []))),
              a.not_before, a.deadline, wbs.get(a.work_item_id) if a.work_item_id else None,
              a.actual_start or a.early_start, a.actual_finish or a.early_finish, a.total_float,
              "yes" if a.is_critical else "", a.percent_complete] for a in acts]
-    body = exports.render(format, "Schedule", f"{ctx.project.code} {ctx.project.name}", header, rows,
-                          [18, 50, 16, 14, 34, 20, 20, 16, 20, 20, 14, 14, 14])
+    body = exports.render(format, tr(lang, "Schedule"), f"{ctx.project.code} {ctx.project.name}", header, rows,
+                          [18, 50, 16, 14, 34, 20, 20, 16, 20, 20, 14, 14, 14], language=lang)
     return download(body, f"{ctx.project.code}-schedule", format)
 
 
+@router.get("/schedule/export/msproject", tags=["Schedule"])
+def export_msproject(ctx: ProjectCtx):
+    """Microsoft Project XML. Primavera P6 can import the same file."""
+    ctx.require("planning.read")
+    assert ctx.project
+    acts, deps = schedule.load(ctx)
+    items = list(ctx.db.scalars(select(m.WorkItem).where(
+        m.WorkItem.project_id == ctx.project_id, m.WorkItem.deleted_at.is_(None))))
+    free = list(ctx.db.scalars(select(m.Holiday.day).where(
+        m.Holiday.organization_id == ctx.org.id, m.Holiday.deleted_at.is_(None))))
+    body = planfiles.to_msproject(ctx.project.name, ctx.project.start_date, ctx.project.data_date, ctx.org.weekend_days,
+                                  free, ctx.project.currency, acts, deps, items)
+    return Response(body, media_type="application/xml", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(f'{ctx.project.code}-schedule.xml')}"})
+
+
 @router.post("/schedule/import", status_code=201, tags=["Schedule"])
-def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()]):
-    """Adds activities and their links. All rows are imported, or none; existing activities are never changed."""
+def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()], preview: Annotated[bool, Form()] = False):
+    """CSV, Excel, Microsoft Project XML or Primavera XER. Adds activities, their links and missing WBS elements.
+
+    All rows are imported, or none, and existing activities are never changed. ``preview`` runs every check and reports
+    what would happen without saving anything.
+    """
     ctx.require("planning.write")
-    rows = exports.read_schedule(file.file, file.filename or "")
+    assert ctx.project
+    name = file.filename or ""
+    if name.lower().endswith((".xml", ".xer")):
+        plan = planfiles.read(file.file, name)
+    else:
+        plan = planfiles.Plan("table", exports.read_schedule(file.file, name))
+    rows = plan.rows
+    weekend = plan.notes.pop("_weekend", [""])[0]
+    if weekend and weekend != ",".join(map(str, sorted(ctx.org.weekend_days))):
+        plan.warn("calendar")
     # The same lock as every schedule change, so that a concurrent edit cannot complete a loop.
     ctx.db.execute(select(m.Project.id).where(m.Project.id == ctx.project_id).with_for_update(key_share=True))
     ids = {a.code: a.id for a in schedule.load(ctx)[0]}
     wbs = {w.code: w.id for w in ctx.db.scalars(select(m.WorkItem).where(
         m.WorkItem.project_id == ctx.project_id, m.WorkItem.deleted_at.is_(None)))}
+    now = dt.datetime.now(dt.UTC)
+    own: dict[str, Any] = {"organization_id": ctx.org.id, "project_id": ctx.project_id, "created_by_id": ctx.user.id,
+                           "created_at": now}
+    new_items = [w for w in plan.wbs if w["code"] not in wbs]
+    for w in new_items:
+        wbs[w["code"]] = uuid.uuid4()
+        ctx.db.add(m.WorkItem(id=wbs[w["code"]], code=w["code"], name=w["name"], parent_id=wbs.get(w["parent"]), **own))
+        ctx.db.flush()
     errors = [{"row": r["row"], "message": f"code: {r['code']!r} already exists in this project"}
               for r in rows if r["code"] in ids]
     errors += [{"row": r["row"], "message": f"wbs_code: {r['wbs_code']!r} is not in the work breakdown"}
                for r in rows if r["wbs_code"] and r["wbs_code"] not in wbs]
-    now = dt.datetime.now(dt.UTC)
-    own: dict[str, Any] = {"organization_id": ctx.org.id, "project_id": ctx.project_id, "created_by_id": ctx.user.id,
-                           "created_at": now}
     acts = REGISTRY["activities"].create_model
+    fields = ("code", "name", "duration_days", "is_milestone", "not_before", "deadline", "actual_start", "actual_finish",
+              "remaining_days", "notes")
+    today = finance.today(ctx)
     for r in rows:
-        data = acts.model_validate({k: r[k] for k in ("code", "name", "duration_days", "is_milestone", "not_before",
-                                                      "deadline") if k in r}).model_dump(exclude_unset=True)
+        data = acts.model_validate({k: r[k] for k in fields if r.get(k) is not None}).model_dump(exclude_unset=True)
+        start, end = data.get("actual_start"), data.get("actual_finish")
+        if max(filter(None, (start, end)), default=today) > today or (start and end and end < start):
+            errors.append({"row": r["row"], "message": f"{r['code']}: the actual dates are in the future or out of order"})
+        done = Decimal(100) if end else min(r.get("percent") or ZERO, Decimal(100))
         ids.setdefault(r["code"], uuid.uuid4())
         if not errors:
-            ctx.db.add(m.Activity(id=ids[r["code"]], work_item_id=wbs.get(r["wbs_code"]), **own, **data))
+            ctx.db.add(m.Activity(id=ids[r["code"]], work_item_id=wbs.get(r["wbs_code"]), percent_complete=done, **own,
+                                  **data))
     links = 0
     for r in rows:
         used = set()
@@ -314,11 +378,102 @@ def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()]):
                                                     lag_days=lag, **own))
     exports.refuse(errors)
     ctx.db.flush()
-    schedule.recalculate(ctx)  # refuses loops, which undoes the import
-    assert ctx.project
-    record(ctx, "imported", ctx.project, {"activities": [None, len(rows)], "dependencies": [None, links]})
+    result = schedule.recalculate(ctx)  # refuses loops, which undoes the import
+    record(ctx, "imported", ctx.project, {"activities": [None, len(rows)], "dependencies": [None, links],
+                                          "work_items": [None, len(new_items)], "source": [None, name[-120:]]})
+    out = {"imported": len(rows), "dependencies": links, "work_items": len(new_items), "finish": result.finish,
+           "file_data_date": plan.data_date, "warnings": plan.warnings(), "preview": preview}
+    if preview:
+        ctx.db.rollback()
+        return reply(out, 200)
     ctx.db.commit()
-    return reply({"imported": len(rows), "dependencies": links}, 201)
+    return reply(out, 201)
+
+
+# --- model issues --------------------------------------------------------------------------------------------
+
+
+@router.post("/model_issues/import", status_code=201, tags=["Model issue"])
+def import_bcf(ctx: ProjectCtx, file: Annotated[UploadFile, File()]):
+    """Issues from a BCF file. A known issue only receives new comments; other differences are listed, not applied."""
+    ctx.require("collaboration.write")
+    topics = bcf.read(file.file)
+    known = {i.guid: i for i in ctx.db.scalars(select(m.ModelIssue).where(
+        m.ModelIssue.project_id == ctx.project_id, m.ModelIssue.deleted_at.is_(None)).with_for_update(key_share=True))}
+    created, commented, differs, no_picture = 0, 0, [], 0
+    for t in topics:
+        issue = known.get(t["guid"])
+        if issue:
+            old = {c["guid"] for c in issue.bcf.get("comments", [])} | {str(c) for c in ctx.db.scalars(
+                select(m.Comment.id).where(m.Comment.entity_id == issue.id))}
+            new = [c for c in t["bcf"]["comments"] if c["guid"] not in old]
+            if new:
+                issue.bcf = issue.bcf | {"comments": [*issue.bcf.get("comments", []), *new][-500:]}
+                record(ctx, "imported", issue, {"comments": [None, len(new)]})
+                commented += 1
+            for name in ("status", "priority", "title", "due_date"):
+                if getattr(issue, name) != t[name]:
+                    differs.append({"number": issue.number, "field": name, "here": getattr(issue, name), "file": t[name]})
+            continue
+        issue = create(ctx, REGISTRY["model_issues"], {
+            k: t[k] for k in ("title", "description", "kind", "priority", "due_date") if t[k] is not None},
+            guid=t["guid"], bcf=t["bcf"], status=t["status"])
+        known[t["guid"]] = issue
+        created += 1
+        if t["snapshot"]:
+            try:
+                stored = receive(io.BytesIO(t["snapshot"][1]), t["snapshot"][0], _file_prefix(ctx))
+            except Invalid:
+                no_picture += 1  # not an image we accept, or refused by the scanner; the issue itself is still useful
+                continue
+            stored.temp.close()
+            ctx.db.add(m.Attachment(
+                organization_id=ctx.org.id, project_id=ctx.project_id, created_by_id=ctx.user.id, caption="BCF",
+                entity_type="model_issues", entity_id=issue.id, file_name=stored.file_name, size_bytes=stored.size_bytes,
+                content_type=stored.content_type, sha256=stored.sha256, storage_key=stored.storage_key))
+    ctx.db.commit()
+    return reply({"created": created, "commented": commented, "differences": differs[:200],
+                  "pictures_refused": no_picture}, 201)
+
+
+@router.get("/model_issues/export/bcf", tags=["Model issue"])
+def export_bcf(ctx: ProjectCtx, status: str | None = None):
+    """Every issue as BCF 2.1, with comments, the camera, the chosen elements and the first picture."""
+    ctx.require("collaboration.read")
+    assert ctx.project
+    query = select(m.ModelIssue).where(m.ModelIssue.project_id == ctx.project_id, m.ModelIssue.deleted_at.is_(None))
+    if status:
+        query = query.where(m.ModelIssue.status.in_(status.split(",")))
+    issues = list(ctx.db.scalars(query.order_by(m.ModelIssue.number).limit(bcf.MAX_TOPICS + 1)))
+    if len(issues) > bcf.MAX_TOPICS:
+        raise Invalid(f"More than {bcf.MAX_TOPICS} issues match. Narrow the filter.", code="too_many_rows")
+    ids = [i.id for i in issues]
+    said: dict[uuid.UUID, list[m.Comment]] = {}
+    for c in ctx.db.scalars(select(m.Comment).where(
+            m.Comment.entity_type == "model_issues", m.Comment.entity_id.in_(ids), m.Comment.deleted_at.is_(None))
+            .order_by(m.Comment.created_at)):
+        said.setdefault(c.entity_id, []).append(c)
+    pictures: dict[uuid.UUID, m.Attachment] = {}
+    for f in ctx.db.scalars(select(m.Attachment).where(
+            m.Attachment.entity_type == "model_issues", m.Attachment.entity_id.in_(ids), m.Attachment.deleted_at.is_(None),
+            m.Attachment.content_type.in_(("image/png", "image/jpeg")), m.Attachment.size_bytes < 10_000_000)
+            .order_by(m.Attachment.created_at)):
+        pictures.setdefault(f.entity_id, f)
+    people = {i.created_by_id for i in issues} | {i.assignee_id for i in issues} | {
+        c.created_by_id for x in said.values() for c in x}
+    # Names, not e-mail addresses: the file leaves the organization.
+    names: dict[uuid.UUID | None, str] = dict(ctx.db.execute(select(m.User.id, m.User.name).where(m.User.id.in_(people - {None}))).tuples().all())
+    body = bcf.write([{
+        "guid": i.guid, "bcf": i.bcf, "title": i.title, "kind": i.kind, "priority": i.priority, "status": i.status,
+        "index": n, "due_date": i.due_date, "description": i.description, "author": names.get(i.created_by_id),
+        "assignee": names.get(i.assignee_id), "created_at": i.created_at, "updated_at": i.updated_at or i.created_at,
+        "comments": [*i.bcf.get("comments", []), *(
+            {"guid": str(c.id), "author": names.get(c.created_by_id), "text": c.body,
+             "date": f"{c.created_at.astimezone(dt.UTC):%Y-%m-%dT%H:%M:%SZ}"} for c in said.get(i.id, []))],
+        "snapshot": b"".join(get_storage().open(pictures[i.id].storage_key)) if i.id in pictures else None,
+    } for n, i in enumerate(issues, 1)])
+    return Response(body, media_type="application/zip", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(f'{ctx.project.code}-issues.bcf')}"})
 
 
 # --- estimating ----------------------------------------------------------------------------------------------
@@ -386,23 +541,26 @@ def import_boq(estimate_id: uuid.UUID, ctx: ProjectCtx, file: Annotated[UploadFi
 
 
 @router.get("/estimates/{estimate_id}/export", tags=["Estimating"])
-def export_estimate(estimate_id: uuid.UUID, ctx: ProjectCtx, format: Format = "xlsx"):
+def export_estimate(estimate_id: uuid.UUID, ctx: ProjectCtx, format: Format = "xlsx", language: Language = None):
+    lang = reader(ctx, language)
     est = _estimate(ctx, estimate_id)
     assert ctx.project
     lines = ctx.db.scalars(select(m.EstimateLine).where(
         m.EstimateLine.estimate_id == est.id, m.EstimateLine.deleted_at.is_(None))
         .order_by(m.EstimateLine.position, m.EstimateLine.code)).all()
-    header = ["Section", "Code", "Description", "Unit", "Net quantity", "Waste %", "Gross quantity", "Unit rate",
-              f"Amount {est.currency}"]
+    header = [label(lang, c) for c in ("section", "code", "description", "unit", "net_quantity", "waste_percent",
+                                       "gross_quantity", "unit_rate", "amount")]
+    header[-1] += f" {est.currency}"
     rows: list[list[Any]] = [[x.section, x.code, x.description, x.unit, x.net_quantity, x.waste_percent,
                               x.gross_quantity, x.unit_rate, x.amount] for x in lines]
-    notes = [f"{name}: {value:,.2f} {est.currency}" for name, value in (
-        ("Direct cost", est.direct_cost), (f"Overheads {est.overhead_percent.normalize():f}%", est.overhead_amount),
-        (f"Contingency {est.contingency_percent.normalize():f}%", est.contingency_amount),
-        (f"Tax {est.tax_percent.normalize():f}%", est.tax_amount), ("Total", est.total))]
+    notes = [f"{label(lang, name)}{f' {share.normalize():f}%' if share is not None else ''}: {value:,.2f} {est.currency}"
+             for name, share, value in (
+                 ("direct_cost", None, est.direct_cost), ("overhead", est.overhead_percent, est.overhead_amount),
+                 ("contingency", est.contingency_percent, est.contingency_amount),
+                 ("tax", est.tax_percent, est.tax_amount), ("total", None, est.total))]
     title = f"{est.number} r{est.revision} {est.name}"
-    body = exports.render(format, title, f"{ctx.project.code} {ctx.project.name}. Status: {est.status}", header, rows,
-                          [28, 20, 84, 12, 24, 16, 24, 26, 32], notes)
+    body = exports.render(format, title, f"{ctx.project.code} {ctx.project.name}. {label(lang, est.status)}", header, rows,
+                          [28, 20, 84, 12, 24, 16, 24, 26, 32], notes, lang)
     return download(body, f"{ctx.project.code}-{est.number}-r{est.revision}", format)
 
 
@@ -433,19 +591,20 @@ def cost_report(ctx: ProjectCtx):
 
 
 @router.get("/cost-report/export", tags=["Cost"])
-def export_cost_report(ctx: ProjectCtx, format: Format = "xlsx"):
+def export_cost_report(ctx: ProjectCtx, format: Format = "xlsx", language: Language = None):
     ctx.require("cost.read")
+    lang = reader(ctx, language)
     assert ctx.project
     report = finance.cost_report(ctx)
     cols = ["original", "approved_changes", "revised", "committed", "actual", "paid", "forecast", "variance"]
-    header = ["Code", "Name", *(c.replace("_", " ").capitalize() for c in cols), "Forecast method"]
-    rows = [[r["code"] or "-", r["name"] or "Not allocated", *(r[c] for c in cols), r["forecast_method"]]
+    header = [label(lang, c) for c in ("code", "name", *cols, "forecast_method")]
+    rows = [[r["code"] or "-", r["name"] or tr(lang, "Not allocated"), *(r[c] for c in cols), label(lang, r["forecast_method"])]
             for r in report["rows"]]
-    rows.append(["", "Total", *(report["totals"][c] for c in cols), ""])
-    body = exports.render(format, f"Cost report {ctx.project.code}",
-                          f"{ctx.project.name}. All amounts in {report['currency']}.", header, rows,
+    rows.append(["", tr(lang, "Total"), *(report["totals"][c] for c in cols), ""])
+    body = exports.render(format, f"{tr(lang, 'Cost report')} {ctx.project.code}",
+                          f"{ctx.project.name}. {tr(lang, 'All amounts in {{currency}}', currency=report['currency'])}", header, rows,
                           [16, 44, 26, 26, 26, 26, 26, 26, 26, 26, 24],
-                          [f"{k}: {v}" for k, v in report["method"].items()])
+                          [f"{label(lang, k)}: {tr(lang, v)}" for k, v in report["method"].items()], lang)
     return download(body, f"{ctx.project.code}-cost-report", format)
 
 
@@ -457,16 +616,17 @@ def cash_flow(ctx: ProjectCtx):
 
 
 @router.get("/cash-flow/export", tags=["Cost"])
-def export_cash_flow(ctx: ProjectCtx, format: Format = "xlsx"):
+def export_cash_flow(ctx: ProjectCtx, format: Format = "xlsx", language: Language = None):
     ctx.require("cost.read")
+    lang = reader(ctx, language)
     assert ctx.project
     flow = cashflow.project_cash_flow(ctx)
     cols = [*cashflow.COLUMNS, "net", "cumulative"]
-    header = ["Month", *(c.replace("_", " ").capitalize() for c in cols)]
+    header = [label(lang, c) for c in ("month", *cols)]
     rows = [[f"{r['month']:%Y-%m}", *(r[c] for c in cols)] for r in flow["months"]]
-    body = exports.render(format, f"Cash flow {ctx.project.code}",
-                          f"{ctx.project.name}. All amounts in {flow['currency']}.", header, rows,
-                          [16] + [28] * len(cols), flow["assumptions"])
+    body = exports.render(format, f"{tr(lang, 'Cash flow')} {ctx.project.code}",
+                          f"{ctx.project.name}. {tr(lang, 'All amounts in {{currency}}', currency=flow['currency'])}", header, rows,
+                          [16] + [28] * len(cols), [tr(lang, x) for x in flow["assumptions"]], lang)
     return download(body, f"{ctx.project.code}-cash-flow", format)
 
 
@@ -614,8 +774,9 @@ MAX_PACKAGE = 2 * 1024**3
 
 
 @router.get("/handover/package", tags=["Handover"])
-def handover_package(ctx: ProjectCtx):
+def handover_package(ctx: ProjectCtx, language: Language = None):
     """One ZIP for the client: handover items, assets, a document index, and every approved current document."""
+    lang = reader(ctx, language)
     ctx.require("handover.read")
     ctx.require("documents.read")
     assert ctx.project
@@ -639,21 +800,21 @@ def handover_package(ctx: ProjectCtx):
             clean = re.sub(r"[^\w .-]+", "_", f"{d.number} rev {r.label}").strip(" .")
             path = f"documents/{n:04} {clean}.{r.file_name.rsplit('.', 1)[-1].lower()}"
             files.append((path, r))
-        index.append([d.number, d.title, d.kind, d.discipline, r.label if r else None,
-                      path or "No approved revision", r.sha256 if r else None])
-    note = [f"{ctx.project.code} {ctx.project.name}. Created {dt.datetime.now(dt.UTC):%Y-%m-%d %H:%M} UTC."]
+        index.append([d.number, d.title, label(lang, d.kind), d.discipline, r.label if r else None,
+                      path or tr(lang, "No approved revision"), r.sha256 if r else None])
+    note = [f"{ctx.project.code} {ctx.project.name}. {dt.datetime.now(dt.UTC):%Y-%m-%d %H:%M} UTC"]
+
+    def sheet(name: str, columns: str, data: list[list[Any]]) -> bytes:
+        return exports.to_xlsx(label(lang, name), [label(lang, c) for c in columns.split()], data, note, lang)
     sheets = {
-        "1-handover-items.xlsx": exports.to_xlsx("Handover items", [
-            "Title", "Category", "Status", "Due date", "Document", "Notes"], [
-            [i.title, i.category, i.status, i.due_date, numbers.get(i.document_id), i.notes]
-            for i in rows(m.HandoverItem, m.HandoverItem.title)], note),
-        "2-assets.xlsx": exports.to_xlsx("Assets", [
-            "Tag", "Name", "Location", "Manufacturer", "Model", "Serial number", "Installed", "Warranty until", "Manual",
-            "Maintenance"], [
-            [a.tag, a.name, a.location, a.manufacturer, a.model, a.serial_number, a.installed_on, a.warranty_until,
-             numbers.get(a.manual_id), a.maintenance] for a in rows(m.Asset, m.Asset.tag)], note),
-        "3-documents.xlsx": exports.to_xlsx("Documents", [
-            "Number", "Title", "Kind", "Discipline", "Revision", "File", "SHA-256"], index, note)}
+        "1-handover-items.xlsx": sheet("handover_items", "title category status due_date document_id notes", [
+            [i.title, label(lang, i.category) if i.category else None, label(lang, i.status), i.due_date,
+             numbers.get(i.document_id), i.notes] for i in rows(m.HandoverItem, m.HandoverItem.title)]),
+        "2-assets.xlsx": sheet(
+            "assets", "tag name location manufacturer model serial_number installed_on warranty_until manual_id maintenance",
+            [[a.tag, a.name, a.location, a.manufacturer, a.model, a.serial_number, a.installed_on, a.warranty_until,
+              numbers.get(a.manual_id), a.maintenance] for a in rows(m.Asset, m.Asset.tag)]),
+        "3-documents.xlsx": sheet("documents", "number title kind discipline revision file sha256", index)}
     out = tempfile.TemporaryFile()  # noqa: SIM115 - closed when the response has been sent
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, content in sheets.items():

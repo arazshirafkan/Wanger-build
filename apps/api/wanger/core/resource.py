@@ -303,7 +303,7 @@ _OPS = {"gte": "__ge__", "lte": "__le__", "gt": "__gt__", "lt": "__lt__"}
 RESERVED = {"q", "page", "page_size", "sort"}
 
 
-def listing(ctx: Ctx, res: Resource, params: dict[str, str]) -> dict[str, Any]:
+def listing(ctx: Ctx, res: Resource, params: dict[str, str], largest_page: int = 200) -> dict[str, Any]:
     ctx.require(f"{res.area}.read")
     model, query = res.model, scoped(ctx, res)
     for raw, value in params.items():
@@ -326,7 +326,7 @@ def listing(ctx: Ctx, res: Resource, params: dict[str, str]) -> dict[str, Any]:
         pattern = "%" + term.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
         query = query.where(or_(*(getattr(model, c).ilike(pattern) for c in res.search)))
     try:
-        page, size = max(1, int(params.get("page", 1))), min(200, max(1, int(params.get("page_size", 50))))
+        page, size = max(1, int(params.get("page", 1))), min(largest_page, max(1, int(params.get("page_size", 50))))
     except ValueError:
         raise Invalid("page and page_size must be whole numbers") from None
     total = ctx.db.scalar(select(func.count()).select_from(query.subquery())) or 0

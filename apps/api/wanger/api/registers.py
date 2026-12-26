@@ -7,10 +7,12 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from ..core import resource as engine
+from ..core.errors import Invalid
 from ..core.resource import REGISTRY, Resource
 from ..services import exports
+from ..services.labels import label, tr, words
 from .deps import OrgCtx, ProjectCtx, reply
-from .projects import Format, download
+from .projects import Format, Language, download, reader
 
 
 class ActionIn(BaseModel):
@@ -21,6 +23,9 @@ class ActionIn(BaseModel):
 
 FILTERS = ("Any field works as a filter: `?status=open,answered`, `?due_date__lte=2026-01-31`, `?assignee_id=null`. "
            "Also `q` (search), `sort` (`-field` for descending), `page` and `page_size` (at most 200).")
+
+
+MAX_ROWS, MAX_PDF_ROWS = 50_000, 5_000
 
 
 def build(res: Resource) -> APIRouter:
@@ -37,22 +42,28 @@ def build(res: Resource) -> APIRouter:
     def list_records(ctx: ctx_type, request: Request):
         return reply(engine.listing(ctx, res, dict(request.query_params)))
 
-    def export_records(ctx: ctx_type, request: Request, format: Format = "xlsx"):
-        params = {k: v for k, v in request.query_params.items() if k not in ("format", "page", "page_size")}
+    def export_records(ctx: ctx_type, request: Request, format: Format = "xlsx", language: Language = None):
+        lang = reader(ctx, language)
+        skip = ("format", "language", "page", "page_size")
+        params = {k: v for k, v in request.query_params.items() if k not in skip}
         fields = [f for f in engine.describe(res)["fields"] if f["kind"] != "json" and f["name"] != "current_revision_id"]
         rows: list[list[Any]] = []
         number = 1
-        while len(rows) < 5000:
-            chunk = engine.listing(ctx, res, params | {"page": str(number), "page_size": "200"})
+        most = MAX_PDF_ROWS if format == "pdf" else MAX_ROWS
+        while True:
+            chunk = engine.listing(ctx, res, params | {"page": str(number), "page_size": "1000"}, largest_page=1000)
+            if chunk["total"] > most:
+                raise Invalid(f"{chunk['total']} records match, and this format holds {most}. Narrow the filter, or "
+                              "choose Excel instead of PDF.", code="too_many_rows")
             for item in chunk["items"]:
-                rows.append([_cell(f, item[f["name"]], chunk["refs"]) for f in fields])
-            if number * 200 >= chunk["total"]:
+                rows.append([_cell(f, item[f["name"]], chunk["refs"], lang) for f in fields])
+            if number * 1000 >= chunk["total"]:
                 break
             number += 1
-        header = [f["name"].removesuffix("_id").replace("_", " ").capitalize() for f in fields]
-        title = f"{res.label} register"
+        header = [label(lang, f["name"]) for f in fields]
+        title = tr(lang, words(res.name))
         where = f"{ctx.project.code} {ctx.project.name}" if ctx.project else ctx.org.name
-        body = exports.render(format, title, where, header, rows, [1] * len(header))
+        body = exports.render(format, title, where, header, rows, [1] * len(header), language=lang)
         return download(body, res.name, format)
 
     def get_record(record_id: uuid.UUID, ctx: ctx_type):
@@ -101,7 +112,7 @@ def build(res: Resource) -> APIRouter:
     return router
 
 
-def _cell(field: dict[str, Any], value: Any, refs: dict[str, str]) -> Any:
+def _cell(field: dict[str, Any], value: Any, refs: dict[str, str], language: str) -> Any:
     from decimal import Decimal
     if value is None:
         return None
@@ -111,6 +122,10 @@ def _cell(field: dict[str, Any], value: Any, refs: dict[str, str]) -> Any:
         return Decimal(value)
     if field["kind"] == "tags":
         return ", ".join(value)
+    if field["choices"] and value in field["choices"] and "ton_us" not in field["choices"]:
+        return label(language, value)
+    if isinstance(value, bool):
+        return tr(language, "Yes" if value else "No")
     return value
 
 

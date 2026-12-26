@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Columns3, Download, FolderArchive, ListFilter, Plus, Search, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, Columns3, Download, FileInput, FolderArchive, ListFilter, Plus, Search, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { RecordForm, useRefresh } from "@/components/form";
+import { exportItems, saveFile } from "@/components/importing";
 import { RefInput } from "@/components/inputs";
 import { RecordView } from "@/components/record";
-import { Button, cn, Confirm, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Select, Status, TitleBlock, toast, useDebounced, Scroll } from "@/components/ui";
+import { Button, cn, Confirm, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Select, Status, TitleBlock, toast, useDebounced, Scroll } from "@/components/ui";
 import { NUMBERS, kindOf, Value } from "@/components/value";
-import { BASE, get, type Page, post, query } from "@/lib/api";
+import { BASE, get, type Page, post, query, type Rec } from "@/lib/api";
 import { number } from "@/lib/format";
 import { words } from "@/lib/i18n";
 import { useQueue } from "@/lib/offline";
@@ -25,8 +26,31 @@ export function RegisterPage() {
   return <Register key={`${w.projectId}${resource}`} resource={meta} recordId={recordId} />;
 }
 
-export function Register({ resource, recordId, header, base = {}, basePath }: { resource: ResourceMeta; recordId?: string; header?: ReactNode; base?: Record<string, string>; basePath?: string }) {
+/** Issues from Navisworks, Solibri, Revit and other programs that write BCF. */
+function ImportBcf({ path }: { path: string }) {
   const { t } = useTranslation();
+  const refresh = useRefresh();
+  const file = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false), [result, setResult] = useState<Rec | null>(null);
+  const send = async (f: File) => {
+    const form = new FormData(); form.set("file", f);
+    setBusy(true);
+    try { setResult(await post(path, form)); await refresh(); } catch (e) { toast(errorText(e, t), "bad"); }
+    setBusy(false);
+  };
+  return <>
+    <Button busy={busy} onClick={() => file.current?.click()}><FileInput />{t("Import BCF")}</Button>
+    <input ref={file} type="file" hidden accept=".bcf,.bcfzip,.zip" aria-label={t("Import BCF")} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void send(f); }} />
+    <Dialog open={!!result} onClose={() => setResult(null)} title={t("BCF import finished")} footer={<Button kind="primary" onClick={() => setResult(null)}>{t("Done")}</Button>}>
+      {result && <div className="space-y-3"><p>{t("{{created}} new issues, and {{commented}} known issues with new comments.", { created: number(result.created), commented: number(result.commented) })}</p>
+        {result.pictures_refused > 0 && <Notice tone="warn">{t("{{n}} pictures were refused by the file check.", { n: number(result.pictures_refused) })}</Notice>}
+        {result.differences.length > 0 && <div><p className="font-medium">{t("The file differs from decisions made here. Nothing was overwritten:")}</p><ul className="mt-1 list-disc ps-5">{result.differences.slice(0, 20).map((d: Rec, i: number) => <li key={i}><bdi>{d.number}</bdi>, {t(words(d.field))}: <bdi>{t(words(String(d.here ?? "–")))}</bdi> ({t("in the file: {{value}}", { value: t(words(String(d.file ?? "–"))) })})</li>)}</ul></div>}</div>}
+    </Dialog>
+  </>;
+}
+
+export function Register({ resource, recordId, header, base = {}, basePath }: { resource: ResourceMeta; recordId?: string; header?: ReactNode; base?: Record<string, string>; basePath?: string }) {
+  const { t, i18n } = useTranslation();
   const w = useWorkspace();
   const go = useNavigate();
   const refresh = useRefresh();
@@ -82,8 +106,9 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
   return (
     <Sheet>
       {header ?? <TitleBlock title={t(words(resource.name))} cells={[[t("Records"), number(list.data?.total ?? null)]]} actions={<>
-        {resource.name === "handover_items" && w.can("documents.read") && <Button onClick={() => location.assign(`${BASE}${w.path}/handover/package`)}><FolderArchive />{t("Handover package")}</Button>}
-        <Menu trigger={<Button><Download />{t("Export")}</Button>} items={(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: { xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f], onSelect: () => location.assign(`${BASE}${api}/export${query({ ...search, format: f })}`) }))} />
+        {resource.name === "handover_items" && w.can("documents.read") && <Button onClick={() => location.assign(`${BASE}${w.path}/handover/package?language=${i18n.language}`)}><FolderArchive />{t("Handover package")}</Button>}
+        <Menu trigger={<Button><Download />{t("Export")}</Button>} items={[...exportItems(`${api}/export${query(search)}`, t), ...(resource.name === "model_issues" ? [{ label: "BCF", icon: <Download />, onSelect: () => void saveFile(`${api}/export/bcf${query({ status: filters.status })}`) }] : [])]} />
+        {resource.name === "model_issues" && canCreate && <ImportBcf path={`${api}/import`} />}
         {canCreate && <Button kind="primary" onClick={() => setAdding(true)}><Plus />{t("New: {{name}}", { name: t(resource.label) })}</Button>}
       </>} />}
       <div className="sheet">
@@ -175,5 +200,8 @@ const HELP: Record<string, string> = {
   suppliers: "Suppliers, subcontractors, consultants and clients. Orders can only go to approved companies.",
   progress_reports: "Progress claims from site. An activity only moves when a claim is approved.",
   project_risks: "Score probability and impact from 1 to 5. The insights page suggests risks found in the records.",
+  transmittals: "List the documents you send. Sending writes down the exact revision and checksum of each file.",
+  retention_releases: "Release money that was held back on an approved invoice. It can be paid once the release is approved.",
+  model_issues: "Issues found in building models. Import and export them as BCF to exchange them with modelling programs.",
   exchange_rates: "Enter the rate, the date it applies from and where it came from. No rate is ever assumed.",
 };

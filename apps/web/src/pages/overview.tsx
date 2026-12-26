@@ -53,9 +53,9 @@ function CostStrip({ c }: { c: Rec }) {
   return (
     <div className="px-5 py-4">
       <p className="num text-2xl leading-8 font-semibold">{money(x.forecast, c.currency)}</p>
-      <p className={over ? "text-bad" : "text-soft"}>{over ? t("Forecast cost, {{amount}} over the budget", { amount: money(String(x.variance).replace("-", "")) }) : t("Forecast cost, {{amount}} below the budget", { amount: money(x.variance) })}</p>
+      <p className={over ? "text-bad" : "text-soft"}>{over ? t("Forecast cost, {{amount}} over the budget", { amount: money(String(x.variance).replace("-", "")) }) : Number(x.variance) ? t("Forecast cost, {{amount}} below the budget", { amount: money(x.variance) }) : t("Forecast cost, equal to the budget")}</p>
       <dl className="mt-4 space-y-2">{[["Revised budget", x.revised, "bg-ink"], ["Committed", x.committed, "bg-blue-2"], ["Actual", x.actual, "bg-blue"], ["Paid", x.paid, "bg-rule"]].map(([k, v, tone]) => (
-        <div key={k} className="grid grid-cols-[7.5rem_1fr_auto] items-center gap-3"><dt className="text-[13px]">{t(k!)}</dt><dd aria-hidden className="h-2.5 bg-ground"><div className={cn("h-full", tone)} style={{ width: `${Math.min(100, (Number(v) / top) * 100)}%` }} /></dd><dd className="num text-end">{money(v)}</dd></div>
+        <div key={k} className="grid grid-cols-[7.5rem_1fr_7.5rem] items-center gap-3"><dt className="text-[13px]">{t(k!)}</dt><dd aria-hidden className="h-2.5 bg-ground"><div className={cn("h-full", tone)} style={{ width: `${Math.min(100, (Number(v) / top) * 100)}%` }} /></dd><dd className="num text-end">{money(v)}</dd></div>
       ))}</dl>
       <Link to="cost" className="mt-3 inline-block text-blue-2 hover:underline">{t("Open the cost report")}</Link>
     </div>
@@ -101,9 +101,9 @@ export default function Overview() {
       <TitleBlock title={<bdi>{p.name}</bdi>} cells={[[t("Project"), <bdi key="c">{p.code}</bdi>], [t("Status"), <Status key="s" value={p.status} />], [t("Data date"), <span key="d" className="border-b-3 border-mark">{date(p.data_date)}</span>]]}
         actions={<Button onClick={() => setEditing(true)}><SlidersHorizontal />{t("Arrange")}</Button>} />
       <div className="mb-4 flex flex-wrap gap-2">{d ? Object.entries(d.health).map(([k, v]) => <Health key={k} value={v as string} label={t(words(k))} />) : <Skeleton className="h-6 w-80" />}</div>
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="gap-4 lg:columns-2">
         {order.filter((k) => !layout.hidden.includes(k) && has(k)).map((k) => (
-          <Panel key={k} title={t(NAMES[k]!)} action={k === "insights" ? <Link className="text-blue-2 hover:underline" to="insights">{t("All insights")}{d ? ` (${number(d.insight_count)})` : ""}</Link> : undefined}>{d ? content[k]!() : <Loading rows={4} />}</Panel>
+          <Panel key={k} className="mb-4 break-inside-avoid" title={t(NAMES[k]!)} action={k === "insights" ? <Link className="text-blue-2 hover:underline" to="insights">{t("All insights")}{d ? ` (${number(d.insight_count)})` : ""}</Link> : undefined}>{d ? content[k]!() : <Loading rows={4} />}</Panel>
         ))}
       </div>
       <Dialog open={editing} onClose={() => setEditing(false)} title={t("Arrange this page")} description={t("The arrangement is saved to your account and used for every project.")}>

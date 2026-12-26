@@ -33,7 +33,7 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { proxy: { "/api": api } },
   preview: { proxy: { "/api": api } },
-  define: { __BUILD__: JSON.stringify(process.env.npm_package_version ?? "dev") },
+  define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? new Date().toISOString()) },
   build: { target: "es2023" },
   test: { environment: "jsdom", setupFiles: ["./src/test/setup.ts"], include: ["src/**/*.test.{ts,tsx}"], css: false },
 });

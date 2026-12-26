@@ -62,7 +62,7 @@ export function DateInput({ value, onChange, ...rest }: Common & { value: string
               </button>
             ))}
           </div>
-          {value && <Button kind="quiet" size="sm" className="mt-1" onClick={() => { onChange(""); setOpen(false); }}>{t("Clear")}</Button>}
+          {value && <Button kind="quiet" size="sm" className="mt-1" onClick={() => { onChange(""); setOpen(false); }}>{t("Clear value")}</Button>}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -98,7 +98,7 @@ export function RefInput({ table, value, onChange, label, filter, options: fixed
           else if (e.key === "Enter" && open) { e.preventDefault(); choose(shown[active]); }
           else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setTerm(null); }
         }} />
-      {value && !open && <button type="button" aria-label={t("Clear")} onClick={() => onChange("")} className="absolute end-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center text-soft hover:text-ink"><X className="size-4" /></button>}
+      {value && !open && <button type="button" aria-label={t("Clear value")} onClick={() => onChange("")} className="absolute end-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center text-soft hover:text-ink"><X className="size-4" /></button>}
       {open && (
         <ul id={list} role="listbox" className="absolute z-[65] mt-1 max-h-60 w-full min-w-56 overflow-y-auto rounded-[3px] border border-rule bg-sheet py-1 shadow-lg">
           {shown.map((o, i) => (

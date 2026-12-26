@@ -159,14 +159,17 @@ def seed(url: str, email: str, password: str) -> dict:
     c.act("invoices", inv, "submit", "approve")
     c.new("payments", invoice_id=inv["id"], paid_on=day(50), amount="15000", method="Bank transfer")
 
-    for n, (code, pct) in enumerate([("A10", 100), ("A20", 100), ("A30", 100), ("A40", 40)]):
-        rep = site.new("daily_reports", report_date=day(4 + 13 * n), summary=f"Sample report {n + 1}: {code}",
+    for n, (code, pct, began, upto) in enumerate([("A10", 100, 0, 4), ("A20", 100, 7, 18), ("A30", 100, 21, 45),
+                                                  ("A40", 40, 46, 53)]):
+        started = c.p("GET", f"/activities/{acts[code]['id']}")["record"]
+        c.p("PATCH", f"/activities/{started['id']}", {"version": started["version"], "actual_start": day(began)})
+        rep = site.new("daily_reports", report_date=day(upto), summary=f"Sample report {n + 1}: {code}",
                        weather=["clear", "rain", "cloudy", "wind"][n], weather_hours_lost="2" if n == 1 else None,
                        workforce=[{"trade": "Groundworks", "headcount": 6 + n, "hours": "8",
                                    "activity_id": acts[code]["id"]}])
         site.act("daily_reports", rep, "submit")
         c.act("daily_reports", rep, "approve")
-        pr = site.new("progress_reports", activity_id=acts[code]["id"], as_of=day(5 + 14 * n), percent_complete=str(pct),
+        pr = site.new("progress_reports", activity_id=acts[code]["id"], as_of=day(upto), percent_complete=str(pct),
                       daily_report_id=rep["id"])
         c.act("progress_reports", pr, "approve")
     pending = site.new("daily_reports", report_date=day(55), summary="Sample report: slab preparation",

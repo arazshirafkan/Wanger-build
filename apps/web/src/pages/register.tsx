@@ -90,7 +90,7 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
           {status && <Select aria-label={t("Status")} className="w-40" value={filters.status ?? ""} onChange={(e) => update({ status: e.target.value })} empty={t("Any status")} options={status.choices!.map((c) => ({ value: c, label: t(words(c)) }))} />}
           {filterable.length > 1 && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}><ListFilter />{t("Filters")}{active > 0 && <span className="num">({active})</span>}</Button>}
           <Menu trigger={<Button className="max-sm:hidden"><Columns3 />{t("Columns")}</Button>} items={columns.map((c) => ({ label: t(words(c)), checked: !hidden.includes(c), onSelect: () => setHidden(hidden.includes(c) ? hidden.filter((x) => x !== c) : shown.length > 1 ? [...hidden, c] : hidden) }))} />
-          {(active > 0 || term) && <Button kind="quiet" onClick={() => { setTerm(""); setParams({}, { replace: true }); }}><X />{t("Clear")}</Button>}
+          {(active > 0 || term) && <Button kind="quiet" onClick={() => { setTerm(""); setParams({}, { replace: true }); }}><X />{t("Clear value")}</Button>}
         </div>
         {filtering && (
           <div className="grid gap-3 border-b bg-ground/60 p-3 sm:grid-cols-3 lg:grid-cols-4">

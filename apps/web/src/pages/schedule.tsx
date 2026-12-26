@@ -75,7 +75,7 @@ export default function Schedule() {
         [t("Forecast finish"), date(s.forecast_finish)], [t("Target"), <span key="t">{date(s.target_finish)}{!!s.days_after_target && <span className={cn("num ms-1.5", s.days_after_target > 0 ? "text-bad" : "text-good")}>{signed(s.days_after_target)}</span>}</span>], [t("Critical"), `${number(s.critical_count)} / ${number(s.activity_count)}`]]}
         actions={can && <><Button kind="primary" onClick={() => setDialog("activity")}><Plus />{t("Activity")}</Button><Button onClick={() => setDialog("link")}><Link2 />{t("Dependency")}</Button>{w.can("planning.approve") && <Button onClick={() => setDialog("baseline")}><Save />{t("Baseline")}</Button>}</>} />
       {d.warnings.length > 0 && (
-        <details className="mb-3 rounded-[3px] bg-warn-bg px-3 py-2 text-warn"><summary className="cursor-pointer"><TriangleAlert className="me-1.5 inline size-4" aria-hidden />{t("{{n}} points to check in the logic", { n: number(d.warnings.length) })}</summary>
+        <details className="mb-3 rounded-[3px] bg-warn-bg px-3 py-2 text-warn"><summary className="cursor-pointer"><TriangleAlert className="me-1.5 inline size-4" aria-hidden />{t("Points to check in the logic: {{n}}", { n: number(d.warnings.length) })}</summary>
           <ul className="mt-2 list-disc space-y-0.5 ps-6">{d.warnings.slice(0, 30).map((x: Rec, i: number) => <li key={i}><bdi>{x.activity}</bdi>: {t(WARNINGS[x.code] ?? x.code)}</li>)}</ul></details>
       )}
       <div className="sheet">

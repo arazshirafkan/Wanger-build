@@ -201,14 +201,17 @@ def compute(activities: Iterable[Act], dependencies: Iterable[Dep], calendar: Ca
         r.total_float, r.free_float = latest - r.finish, max(free, 0)
         r.critical = r.total_float <= 0
 
+    # One first and one last activity are normal in any network; more than one usually means a missing link.
+    open_starts = sum(not preds[i] for i in rows)
+    open_ends = sum(not succs[i] for i in rows)
     for i, r in rows.items():
         a = acts[i]
         if a.actual_start and not a.actual_finish and data_date is None:
             warnings.append({"code": "no_data_date", "activity": a.code})
         if len(acts) > 1 and not r.done:
-            if not preds[i]:
+            if not preds[i] and open_starts > 1:
                 warnings.append({"code": "no_predecessor", "activity": a.code})
-            if not succs[i]:
+            if not succs[i] and open_ends > 1:
                 warnings.append({"code": "no_successor", "activity": a.code})
         point = r.finish == r.start
         # A milestone driven by finished work is reached at the end of the previous working day.

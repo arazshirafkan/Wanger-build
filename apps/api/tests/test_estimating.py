@@ -5,6 +5,9 @@ import pytest
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
+from wanger.core.errors import AppError
+from wanger.services import exports
+
 
 @pytest.fixture
 def a(world):
@@ -108,3 +111,14 @@ def test_exports(a):
     assert "دیوار آجری" in a.p("GET", url + "csv").content.decode("utf-8-sig")
     pdf = PdfReader(io.BytesIO(a.p("GET", url + "pdf").content))
     assert "Tender" in pdf.pages[0].extract_text()
+
+
+@pytest.mark.parametrize(("text", "ok"), [("1,5", False), ("1,500", False), ("1,500.25", True), ("1,000,000", True),
+                                          ("12.5", True)])
+def test_import_never_guesses_what_a_comma_means(text, ok):
+    data = f'code,description,unit,quantity\nA,Item,m3,"{text}"\n'.encode()
+    if ok:
+        assert exports.read_boq(io.BytesIO(data), "x.csv")[0]["quantity"] == D(text.replace(",", ""))
+    else:
+        with pytest.raises(AppError):
+            exports.read_boq(io.BytesIO(data), "x.csv")

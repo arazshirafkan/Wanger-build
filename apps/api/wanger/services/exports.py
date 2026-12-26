@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 from collections.abc import Iterable, Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -158,7 +159,15 @@ def read_boq(file: IO[bytes], name: str) -> list[dict[str, Any]]:
         for key, value in cells.items():
             if key in _NUMERIC:
                 try:
-                    row[key] = Decimal(str(value).replace(",", "").strip())
+                    text = str(value).strip()
+                    if "," in text:
+                        # "1,5" and "1,500" mean different things in different countries, so only accept what is certain.
+                        if not re.fullmatch(r"-?\d{1,3}(,\d{3})+\.\d+|-?\d{1,3}(,\d{3}){2,}", text):
+                            errors.append({"row": number, "message":
+                                           f"{key}: {text!r} is ambiguous. Use a point for decimals and no commas"})
+                            continue
+                        text = text.replace(",", "")
+                    row[key] = Decimal(text)
                     row[key] = round(row[key], 6 if key == "quantity" else 4)
                 except InvalidOperation:
                     errors.append({"row": number, "message": f"{key}: {value!r} is not a number"})

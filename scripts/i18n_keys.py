@@ -76,14 +76,15 @@ for path in (ROOT / "apps/api/wanger").rglob("*.py"):
                 keys.add(s)
 
 # Emitted by the API as identifiers rather than sentences.
-keys |= {words(x) for x in """schedule cost supply quality safety procurement budget material resource contractor document
+IDENTIFIERS = """schedule cost supply quality safety procurement budget material resource contractor document
 calculated reported estimated critical high medium low created updated deleted submit approve reject issue close invited
 imported linked file_attached file_removed commitment receipt actual payment original approved_changes revised committed
 received paid outstanding open_commitment forecast variance awaiting partial matched over_invoiced changed added removed
 ordered_quantity received_quantity short_quantity ordered invoiced change new_revised delivered retrying memberships
 invitations api_tokens webhooks organizations risk project_memberships code name status roles rejected conflict entity
 schema elements pages author title views units application entities storeys note file document label role is_active version
-free professional business enterprise""".split()}
+free professional business enterprise"""
+keys |= {words(x) for x in IDENTIFIERS.split()}
 # Configuration errors for operators, prompts for the language model, and names of components stay in English.
 found = sorted(k for k in keys if re.search(r"[A-Za-z]{2}", k) and k not in {"Wanger Build", "PDF", "CSV", "Ctrl K"}
                and not re.match(r"WANGER_|Use only|You assist|(CostReport|MyWork|OrgSettings|ProjectSettings"

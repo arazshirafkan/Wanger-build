@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { api, sample, signIn } from "./helpers";
 
-const axe = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+// Evaluated instead of added as a tag, which the Content-Security-Policy rightly blocks.
+const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 const keys = new Set<string>(JSON.parse(readFileSync("src/locales/keys.json", "utf8")));
 const PUBLIC = ["/", "/features", "/pricing", "/help", "/login", "/register", "/forgot-password", "/nowhere"];
 const ORG = ["", "/my-work", "/notifications", "/supplier-performance", "/settings", "/members", "/integrations", "/audit", "/help"];
@@ -19,7 +20,7 @@ async function inspect(page: Page, path: string, language: string): Promise<stri
   await page.waitForLoadState("networkidle");
   if (await page.locator("[aria-busy=true]").count()) found.push("still loading");
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) found.push("wider than the screen");
-  if (await page.evaluate(() => typeof (window as any).axe === "undefined")) await page.addScriptTag({ path: axe });
+  if (await page.evaluate(() => typeof (window as any).axe === "undefined")) await page.evaluate(axe);
   const issues = await page.evaluate(async () => (await (window as any).axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa"] })).violations.map((v: any) => `${v.id}: ${v.nodes[0].html.slice(0, 160)} ${v.nodes[0].any[0]?.message ?? ""}`));
   found.push(...issues);
   if (language === "fa") {

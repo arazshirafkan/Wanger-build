@@ -246,6 +246,77 @@ def set_data_date(body: DataDate, ctx: ProjectCtx):
     return reply(schedule.view(ctx))
 
 
+@router.get("/schedule/export", tags=["Schedule"])
+def export_schedule(ctx: ProjectCtx, format: Format = "csv"):
+    """Uses the columns that the import accepts, followed by the calculated dates."""
+    ctx.require("planning.read")
+    assert ctx.project
+    acts, deps = schedule.load(ctx)
+    codes = {a.id: a.code for a in acts}
+    before: dict[uuid.UUID, list[str]] = {}
+    for d in deps:
+        plain = d.kind == "FS" and not d.lag_days
+        before.setdefault(d.successor_id, []).append(
+            codes[d.predecessor_id] + ("" if plain else f" {d.kind}{d.lag_days:+d}" if d.lag_days else f" {d.kind}"))
+    wbs = dict(ctx.db.execute(select(m.WorkItem.id, m.WorkItem.code).where(
+        m.WorkItem.project_id == ctx.project_id)).tuples().all())
+    header = [*exports.SCHEDULE_COLUMNS, "start", "finish", "total_float", "critical", "percent_complete"]
+    rows = [[a.code, a.name, a.duration_days, "yes" if a.is_milestone else "", "; ".join(sorted(before.get(a.id, []))),
+             a.not_before, a.deadline, wbs.get(a.work_item_id) if a.work_item_id else None,
+             a.actual_start or a.early_start, a.actual_finish or a.early_finish, a.total_float,
+             "yes" if a.is_critical else "", a.percent_complete] for a in acts]
+    body = exports.render(format, "Schedule", f"{ctx.project.code} {ctx.project.name}", header, rows,
+                          [18, 50, 16, 14, 34, 20, 20, 16, 20, 20, 14, 14, 14])
+    return download(body, f"{ctx.project.code}-schedule", format)
+
+
+@router.post("/schedule/import", status_code=201, tags=["Schedule"])
+def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()]):
+    """Adds activities and their links. All rows are imported, or none; existing activities are never changed."""
+    ctx.require("planning.write")
+    rows = exports.read_schedule(file.file, file.filename or "")
+    # The same lock as every schedule change, so that a concurrent edit cannot complete a loop.
+    ctx.db.execute(select(m.Project.id).where(m.Project.id == ctx.project_id).with_for_update(key_share=True))
+    ids = {a.code: a.id for a in schedule.load(ctx)[0]}
+    wbs = {w.code: w.id for w in ctx.db.scalars(select(m.WorkItem).where(
+        m.WorkItem.project_id == ctx.project_id, m.WorkItem.deleted_at.is_(None)))}
+    errors = [{"row": r["row"], "message": f"code: {r['code']!r} already exists in this project"}
+              for r in rows if r["code"] in ids]
+    errors += [{"row": r["row"], "message": f"wbs_code: {r['wbs_code']!r} is not in the work breakdown"}
+               for r in rows if r["wbs_code"] and r["wbs_code"] not in wbs]
+    now = dt.datetime.now(dt.UTC)
+    own: dict[str, Any] = {"organization_id": ctx.org.id, "project_id": ctx.project_id, "created_by_id": ctx.user.id,
+                           "created_at": now}
+    acts = REGISTRY["activities"].create_model
+    for r in rows:
+        data = acts.model_validate({k: r[k] for k in ("code", "name", "duration_days", "is_milestone", "not_before",
+                                                      "deadline") if k in r}).model_dump(exclude_unset=True)
+        ids.setdefault(r["code"], uuid.uuid4())
+        if not errors:
+            ctx.db.add(m.Activity(id=ids[r["code"]], work_item_id=wbs.get(r["wbs_code"]), **own, **data))
+    links = 0
+    for r in rows:
+        used = set()
+        for code, kind, lag in r["links"]:
+            if code not in ids:
+                errors.append({"row": r["row"], "message": f"predecessors: {code!r} is not an activity"})
+            elif code == r["code"] or (code, kind) in used:
+                errors.append({"row": r["row"], "message": f"predecessors: {code!r} is repeated or the row itself"})
+            else:
+                used.add((code, kind))
+                links += 1
+                if not errors:
+                    ctx.db.add(m.ActivityDependency(predecessor_id=ids[code], successor_id=ids[r["code"]], kind=kind,
+                                                    lag_days=lag, **own))
+    exports.refuse(errors)
+    ctx.db.flush()
+    schedule.recalculate(ctx)  # refuses loops, which undoes the import
+    assert ctx.project
+    record(ctx, "imported", ctx.project, {"activities": [None, len(rows)], "dependencies": [None, links]})
+    ctx.db.commit()
+    return reply({"imported": len(rows), "dependencies": links}, 201)
+
+
 # --- estimating ----------------------------------------------------------------------------------------------
 
 

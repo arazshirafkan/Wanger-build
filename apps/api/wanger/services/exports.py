@@ -1,6 +1,7 @@
 """CSV, XLSX and PDF export, and BoQ import."""
 
 import csv
+import datetime as dt
 import io
 import re
 from collections.abc import Iterable, Sequence
@@ -125,8 +126,8 @@ _NUMERIC = IMPORT_COLUMNS - {"section", "code", "description", "unit"}
 MAX_ROWS = 5000
 
 
-def read_boq(file: IO[bytes], name: str) -> list[dict[str, Any]]:
-    """Parse a BoQ table. The first row must name the columns; every problem is reported with its row number."""
+def read_table(file: IO[bytes], name: str, required: set[str], accepted: set[str]) -> list[tuple[int, dict[str, Any]]]:
+    """Rows of a CSV or Excel file with their row numbers. The first row must name the columns."""
     if name.lower().endswith(".xlsx"):
         guard_zip(file)
         file.seek(0)
@@ -146,15 +147,23 @@ def read_boq(file: IO[bytes], name: str) -> list[dict[str, Any]]:
     if len(table) < 2:
         raise Invalid("The file has no data rows")
     header = [str(h or "").strip().lower().replace(" ", "_") for h in table[0]]
-    missing = {"code", "description", "unit", "quantity"} - set(header)
-    if missing:
-        raise Invalid(f"The first row is missing these columns: {', '.join(sorted(missing))}",
-                      details={"accepted": sorted(IMPORT_COLUMNS)})
+    if required - set(header):
+        raise Invalid(f"The first row is missing these columns: {', '.join(sorted(required - set(header)))}",
+                      details={"accepted": sorted(accepted)})
+    rows = ((n, {h: v for h, v in zip(header, raw, strict=False) if h in accepted and v not in (None, "")})
+            for n, raw in enumerate(table[1:], 2))
+    return [(n, cells) for n, cells in rows if cells]
+
+
+def refuse(errors: list[dict[str, Any]]) -> None:
+    if errors:
+        raise Invalid(f"{len(errors)} problems were found. Nothing was imported.", details={"rows": errors[:50]})
+
+
+def read_boq(file: IO[bytes], name: str) -> list[dict[str, Any]]:
+    """Parse a BoQ table; every problem is reported with its row number."""
     rows, errors = [], []
-    for number, raw in enumerate(table[1:], 2):
-        cells = {h: v for h, v in zip(header, raw, strict=False) if h in IMPORT_COLUMNS and v not in (None, "")}
-        if not cells:
-            continue
+    for number, cells in read_table(file, name, {"code", "description", "unit", "quantity"}, set(IMPORT_COLUMNS)):
         row: dict[str, Any] = {}
         for key, value in cells.items():
             if key in _NUMERIC:
@@ -179,6 +188,51 @@ def read_boq(file: IO[bytes], name: str) -> list[dict[str, Any]]:
             if not row.get(key):
                 errors.append({"row": number, "message": f"{key} is empty"})
         rows.append(row)
-    if errors:
-        raise Invalid(f"{len(errors)} problems were found. Nothing was imported.", details={"rows": errors[:50]})
+    refuse(errors)
+    return rows
+
+
+SCHEDULE_COLUMNS = ("code", "name", "duration_days", "milestone", "predecessors", "not_before", "deadline", "wbs_code")
+# A space before the kind is required: without it the code "A-20" would read as A with a lag, and "BFF" as B, FF.
+_LINK = re.compile(r"(?P<code>.+?)(?:\s+(?P<kind>FS|SS|FF|SF)(?:\s*(?P<lag>[+-]\s*\d{1,4})\s*d?)?)?", re.IGNORECASE)
+
+
+def _day(value: Any) -> dt.date:
+    return value.date() if isinstance(value, dt.datetime) else dt.date.fromisoformat(str(value).strip())
+
+
+def read_schedule(file: IO[bytes], name: str) -> list[dict[str, Any]]:
+    """Activities with links written the way planners write them: ``A10; A20 SS+3; A30 FF-2`` (working days)."""
+    rows, errors, seen = [], [], set()
+    for number, cells in read_table(file, name, {"code", "name"}, set(SCHEDULE_COLUMNS)):
+        def problem(message: str, at: int = number) -> None:
+            errors.append({"row": at, "message": message})
+        row: dict[str, Any] = {"row": number, "code": str(cells.get("code", "")).strip(),
+                               "name": str(cells.get("name", "")).strip(), "links": [],
+                               "wbs_code": str(cells.get("wbs_code", "")).strip() or None,
+                               "is_milestone": str(cells.get("milestone", "")).strip().lower() in ("yes", "true", "1")}
+        for key in ("code", "name"):
+            if not row[key]:
+                problem(f"{key} is empty")
+        if row["code"] in seen:
+            problem(f"code: {row['code']!r} is used twice")
+        seen.add(row["code"])
+        days = str(cells.get("duration_days", "0" if row["is_milestone"] else "1")).strip()
+        if re.fullmatch(r"\d{1,4}(\.0+)?", days):
+            row["duration_days"] = 0 if row["is_milestone"] else int(float(days))
+        else:
+            problem(f"duration_days: {days!r} is not a whole number of working days")
+        for key in ("not_before", "deadline"):
+            if key in cells:
+                try:
+                    row[key] = _day(cells[key])
+                except ValueError:
+                    problem(f"{key}: {str(cells[key])!r} is not a date like 2026-01-31")
+        for part in filter(None, (x.strip() for x in str(cells.get("predecessors", "")).split(";"))):
+            found = _LINK.fullmatch(part)
+            assert found  # the pattern accepts any non-empty text; unknown codes are reported by the caller
+            row["links"].append((found["code"].strip(), (found["kind"] or "FS").upper(),
+                                 int((found["lag"] or "0").replace(" ", ""))))
+        rows.append(row)
+    refuse(errors)
     return rows

@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { FieldMeta } from "./session";
 
+// Zod compiles validators with eval when it can. Our Content-Security-Policy forbids eval, so do not try.
+z.config({ jitless: true });
+
 /** Persian and Arabic digits and separators become a plain decimal string. Nothing is ever parsed as a float. */
 export function toDecimal(input: string): string {
   return input.trim()

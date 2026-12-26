@@ -40,6 +40,9 @@ dev = [
 
 [tool.uv]
 package = false
+# fpdf2 needs Pillow only to place pictures in a PDF, which the exports never do. Leaving it out removes an image parser
+# with an unfixed vulnerability (CVE-2026-137940) from the server.
+override-dependencies = ["pillow; sys_platform == 'never'"]
 
 [tool.ruff]
 line-length = 110

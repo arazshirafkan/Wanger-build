@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link2, Plus, Save, TriangleAlert } from "lucide-react";
+import { Download, FileInput, Link2, Plus, Save, TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
 import { RecordForm, useRefresh } from "@/components/form";
+import { Refusal, saveTemplate } from "@/components/importing";
 import { DateInput } from "@/components/inputs";
 import { RecordView } from "@/components/record";
-import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Notice, Select, TitleBlock, toast } from "@/components/ui";
-import { get, type Page as List, put, type Rec } from "@/lib/api";
+import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Select, TitleBlock, toast } from "@/components/ui";
+import { BASE, get, type Page as List, post, put, type Rec } from "@/lib/api";
 import { addDays, date, dayMonth, daysBetween, number, percent, region, signed } from "@/lib/format";
 import { useWorkspace } from "@/lib/session";
 import { Page } from "./shell";
@@ -39,6 +40,8 @@ export default function Schedule() {
   const [dialog, setDialog] = useState<"activity" | "link" | "baseline" | "date" | null>(null);
   const [day, setDay] = useState("");
   const [problem, setProblem] = useState<unknown>(null);
+  const [refused, setRefused] = useState<unknown>(null);
+  const file = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 700 });
   const d = q.data;
@@ -69,11 +72,20 @@ export default function Schedule() {
   const saveDate = async () => {
     try { await put(`${w.path}/schedule/data-date`, { data_date: day || null }); await refresh(); setDialog(null); toast(t("Schedule recalculated")); } catch (e) { setProblem(e); }
   };
+  const importFile = async (f: File) => {
+    const form = new FormData(); form.set("file", f);
+    try { const r = await post(`${w.path}/schedule/import`, form); setRefused(null); await refresh(); toast(t("{{n}} activities imported", { n: number(r.imported) })); } catch (e) { setRefused(e); }
+  };
   return (
     <Page>
       <TitleBlock title={t("Schedule")} cells={[[t("Data date"), <button key="d" type="button" disabled={!can} className="border-b-3 border-mark enabled:hover:text-blue-2" onClick={() => { setDay(s.data_date ?? ""); setProblem(null); setDialog("date"); }}>{s.data_date ? date(s.data_date) : t("Not set")}</button>],
         [t("Forecast finish"), date(s.forecast_finish)], [t("Target"), <span key="t">{date(s.target_finish)}{!!s.days_after_target && <span className={cn("num ms-1.5", s.days_after_target > 0 ? "text-bad" : "text-good")}>{signed(s.days_after_target)}</span>}</span>], [t("Critical"), `${number(s.critical_count)} / ${number(s.activity_count)}`]]}
-        actions={can && <><Button kind="primary" onClick={() => setDialog("activity")}><Plus />{t("Activity")}</Button><Button onClick={() => setDialog("link")}><Link2 />{t("Dependency")}</Button>{w.can("planning.approve") && <Button onClick={() => setDialog("baseline")}><Save />{t("Baseline")}</Button>}</>} />
+        actions={<>{can && <><Button kind="primary" onClick={() => setDialog("activity")}><Plus />{t("Activity")}</Button><Button onClick={() => setDialog("link")}><Link2 />{t("Dependency")}</Button>{w.can("planning.approve") && <Button onClick={() => setDialog("baseline")}><Save />{t("Baseline")}</Button>}</>}<Menu trigger={<Button>{t("More")}</Button>} items={[
+          ...(can ? [{ label: t("Import activities (CSV or Excel)"), icon: <FileInput />, onSelect: () => file.current?.click() }, { label: t("Download the import template"), icon: <Download />, onSelect: () => saveTemplate("schedule-template.csv", "code,name,duration_days,milestone,predecessors,not_before,deadline,wbs_code") }, null] : []),
+          ...(["xlsx", "csv", "pdf"] as const).map((f) => ({ label: `${t("Export")}: ${{ xlsx: t("Excel workbook"), csv: "CSV", pdf: "PDF" }[f]}`, icon: <Download />, onSelect: () => location.assign(`${BASE}${w.path}/schedule/export?format=${f}`) })),
+        ]} /></>} />
+      <input ref={file} type="file" hidden accept=".csv,.xlsx" onChange={(x) => { const f = x.target.files?.[0]; x.target.value = ""; if (f) void importFile(f); }} />
+      {refused !== null && <Refusal error={refused} />}
       {d.warnings.length > 0 && (
         <details className="mb-3 rounded-[3px] bg-warn-bg px-3 py-2 text-warn"><summary className="cursor-pointer"><TriangleAlert className="me-1.5 inline size-4" aria-hidden />{t("Points to check in the logic: {{n}}", { n: number(d.warnings.length) })}</summary>
           <ul className="mt-2 list-disc space-y-0.5 ps-6">{d.warnings.slice(0, 30).map((x: Rec, i: number) => <li key={i}><bdi>{x.activity}</bdi>: {t(WARNINGS[x.code] ?? x.code)}</li>)}</ul></details>

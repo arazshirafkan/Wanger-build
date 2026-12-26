@@ -3,10 +3,11 @@ import { Download, FileInput, GitCompare, Plus, Sheet, Wallet } from "lucide-rea
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
+import { Refusal, saveTemplate } from "@/components/importing";
 import { RecordForm, useRefresh } from "@/components/form";
 import { Actions, RecordView, useRecord } from "@/components/record";
 import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Panel, Select, Status, TitleBlock, toast } from "@/components/ui";
-import { ApiError, BASE, get, type Page as List, post, query, type Rec } from "@/lib/api";
+import { BASE, get, type Page as List, post, query, type Rec } from "@/lib/api";
 import { date, dateTime, money, number, percent, quantity } from "@/lib/format";
 import { words } from "@/lib/i18n";
 import { recordUrl } from "@/lib/registers";
@@ -97,11 +98,7 @@ export function Estimate() {
     const r = await post(`${base}/import`, form);
     setProblem(null); toast(t("{{n}} items imported", { n: r.imported })); await refresh();
   });
-  const template = () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["section,code,description,unit,quantity,waste_percent,material_rate,labour_rate,equipment_rate,other_rate\n"], { type: "text/csv" }));
-    a.download = "boq-template.csv"; a.click(); URL.revokeObjectURL(a.href);
-  };
+  const template = () => saveTemplate("boq-template.csv", "section,code,description,unit,quantity,waste_percent,material_rate,labour_rate,equipment_rate,other_rate");
   return (
     <Page>
       <TitleBlock title={<span><bdi className="text-soft">{e.number}</bdi> <bdi>{e.name}</bdi></span>} cells={[[t("Revision"), number(e.revision)], [t("Status"), <Status key="s" value={e.status} />], [t("Total"), <bdi key="t" className="num">{money(e.total, e.currency)}</bdi>]]}
@@ -118,7 +115,7 @@ export function Estimate() {
           ]} />
         </>} />
       <input ref={file} type="file" hidden accept=".csv,.xlsx" onChange={(x) => { const f = x.target.files?.[0]; x.target.value = ""; if (f) importFile(f); }} />
-      {problem !== null && group === null && <Notice tone="bad" className="mb-4">{errorText(problem, t)}{problem instanceof ApiError && Array.isArray(problem.details?.rows ?? problem.details) && <ul className="mt-1 list-disc ps-5">{(problem.details.rows ?? problem.details).slice(0, 10).map((r: Rec, i: number) => <li key={i}>{r.row && t("Row {{n}}", { n: r.row })} <bdi>{r.message}</bdi></li>)}</ul>}</Notice>}
+      {problem !== null && group === null && <Refusal error={problem} />}
       {run.isPending && <Notice className="mb-4">{t("Working")}</Notice>}
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_19rem]">
         <div className="sheet overflow-x-auto">

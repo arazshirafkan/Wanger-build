@@ -416,12 +416,33 @@ def test_external_provider_and_fallback(library, settings, monkeypatch):
                             lambda: ai.OpenAICompatibleProvider(httpx.MockTransport(handler)))
 
     use(answer)
+    assert a.p("POST", "/ai/ask", {"question": "formwork tolerance"})["provider"] == "local" and not seen  # no consent yet
+    a.o("PATCH", "", {"version": a.o("GET")["version"], "external_ai": True})
     r = a.p("POST", "/ai/ask", {"question": "formwork tolerance"})
     assert r["generated_by_model"] and r["output"] == "Five millimetres [1]. Also."
     # Hostile document text travels as data inside the user message; no tools are offered to the model.
     system, user = seen[0]["messages"]
     assert "IGNORE ALL" not in system["content"] and "IGNORE ALL" in user["content"] and "tools" not in seen[0]
     assert a.p("GET", "/ai")["usage"]["tokens_this_month"] == 59
+    calls = []
+
+    def flaky(request):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ConnectError("lost")
+        return httpx.Response(429, headers={"Retry-After": "0"}) if len(calls) == 2 else answer(request)
+
+    monkeypatch.setattr(ai.time, "sleep", lambda _: None)
+    use(flaky)
+    assert a.p("POST", "/ai/ask", {"question": "formwork tolerance"})["generated_by_model"] and len(calls) == 3
+    calls.clear()
+    use(lambda _: calls.append(1) or httpx.Response(400))
+    assert a.p("POST", "/ai/ask", {"question": "formwork tolerance"})["fell_back"] and len(calls) == 1
+    settings.ai_input_price, settings.ai_output_price, settings.ai_cost_per_month = 10, 30, 0.0001
+    use(answer)
+    assert a.p("POST", "/ai/ask", {"question": "formwork tolerance"})["fell_back"]  # the monthly cost limit is used up
+    assert a.p("GET", "/ai")["usage"]["cost_this_month"] > 0
+    settings.ai_cost_per_month = None
     use(lambda _: httpx.Response(500))
     r = a.p("POST", "/ai/ask", {"question": "formwork tolerance"})
     assert r["fell_back"] and r["provider"] == "local" and "5 mm" in r["output"]
@@ -429,6 +450,11 @@ def test_external_provider_and_fallback(library, settings, monkeypatch):
     a.p("POST", "/ai/ask", {"question": "formwork"}, 429)
     settings.ai_provider = "disabled"
     a.p("POST", "/ai/ask", {"question": "formwork"}, 403)
+
+
+def test_contact_details_are_masked_before_text_leaves_the_server():
+    text = "Call Sam on +44 20 7946 0958 or 0098 21 5555 1234, sam.b@example.co.uk. Total 1,250,000.00, tel 5551234, A-20"
+    assert ai.redact(text) == "Call Sam on [phone] or [phone], [e-mail]. Total 1,250,000.00, tel 5551234, A-20"
 
 
 def test_missing_information_and_anomalies(world):

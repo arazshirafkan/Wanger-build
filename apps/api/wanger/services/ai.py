@@ -11,7 +11,9 @@ system change or approve anything.
 import datetime as dt
 import json
 import logging
+import random
 import re
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,6 +26,7 @@ from .. import models as m
 from ..core.config import get_settings
 from ..core.context import Ctx
 from ..core.errors import AppError, Forbidden, Invalid, NotFound, TooManyRequests
+from ..core.ratelimit import limit as rate_limit
 from ..core.resource import REGISTRY, fetch, label_of, lines_of
 from . import finance, intelligence, schedule
 
@@ -358,18 +361,49 @@ class OpenAICompatibleProvider:
         content = json.dumps({"task": task, "question": question, "sources": [
             {"n": n, "record": x.label, "page": x.page, "content": x.text} for n, x in enumerate(sources, 1)]},
             ensure_ascii=False)
+        if s.ai_redact_contacts:
+            content = redact(content)
         with httpx.Client(timeout=s.ai_timeout_seconds, transport=self.transport) as client:
-            response = client.post(
-                f"{s.ai_base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {s.ai_api_key}"} if s.ai_api_key else {},
-                json={"model": s.ai_model, "temperature": 0.2, "max_tokens": 1200, "messages": [
+            data = self._send(client, f"{s.ai_base_url.rstrip('/')}/chat/completions", {
+                "model": s.ai_model, "temperature": 0.2, "max_tokens": 1200, "messages": [
                     {"role": "system", "content": SYSTEM.format(language=language)},
                     {"role": "user", "content": content}]})
-            response.raise_for_status()
-            data = response.json()
         usage = data.get("usage") or {}
         return Completion(str(data["choices"][0]["message"]["content"]), s.ai_model,
                           int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0)))
+
+
+    def _send(self, client: httpx.Client, url: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Repeat only what may succeed next time: lost connections, 429 and 5xx. The whole call has one deadline."""
+        s = get_settings()
+        deadline = time.monotonic() + s.ai_timeout_seconds
+        for attempt in range(s.ai_retries + 1):
+            wait = min(8.0, 0.5 * 2**attempt) * random.uniform(0.75, 1.25)  # noqa: S311 - spreads retries, no secret
+            try:
+                response = client.post(url, json=body, timeout=max(1.0, deadline - time.monotonic()),
+                                       headers={"Authorization": f"Bearer {s.ai_api_key}"} if s.ai_api_key else {})
+                if response.status_code != 429 and response.status_code < 500:
+                    response.raise_for_status()
+                    return response.json()
+                problem: Exception = httpx.HTTPStatusError("temporary", request=response.request, response=response)
+                after = response.headers.get("retry-after", "")
+                wait = max(wait, float(after)) if after.isdigit() else wait
+            except httpx.TransportError as exc:
+                problem = exc
+            if attempt == s.ai_retries or time.monotonic() + wait >= deadline:
+                raise problem
+            log.info("ai provider retry", extra={"attempt": attempt + 1, "error": type(problem).__name__})
+            time.sleep(wait)
+        raise AssertionError("unreachable")
+
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"(?<![\w.,-])(?:\+|00)\d[\d ()-]{7,16}\d(?!\w|[.,]\d)")
+
+
+def redact(text: str) -> str:
+    """Mask e-mail addresses and international phone numbers. Names are not removed: answers need them."""
+    return _PHONE.sub("[phone]", _EMAIL.sub("[e-mail]", text))
 
 
 PROVIDERS: dict[str, Callable[[], Provider]] = {
@@ -382,11 +416,15 @@ def usage(ctx: Ctx) -> dict[str, Any]:
     row = m.AIInteraction
     requests = ctx.db.scalar(select(func.count()).select_from(row).where(
         row.organization_id == ctx.org.id, row.created_at >= day)) or 0
-    tokens = ctx.db.scalar(select(func.coalesce(func.sum(row.input_tokens + row.output_tokens), 0)).where(
-        row.organization_id == ctx.org.id, row.created_at >= day.replace(day=1))) or 0
+    sent, received = ctx.db.execute(select(
+        func.coalesce(func.sum(row.input_tokens), 0), func.coalesce(func.sum(row.output_tokens), 0)).where(
+        row.organization_id == ctx.org.id, row.created_at >= day.replace(day=1))).one()
+    cost = (sent * s.ai_input_price + received * s.ai_output_price) / 1e6
     return {"provider": s.ai_provider, "model": s.ai_model if s.ai_provider == "openai_compatible" else None,
             "requests_today": requests, "requests_per_day": s.ai_requests_per_day,
-            "tokens_this_month": tokens, "tokens_per_month": s.ai_tokens_per_month}
+            "tokens_this_month": sent + received, "tokens_per_month": s.ai_tokens_per_month,
+            "cost_this_month": round(cost, 4), "cost_per_month": s.ai_cost_per_month,
+            "leaves_installation": s.ai_provider == "openai_compatible" and ctx.org.external_ai}
 
 
 def run(ctx: Ctx, feature: str, args: dict[str, Any], language: str = "en") -> dict[str, Any]:
@@ -398,19 +436,26 @@ def run(ctx: Ctx, feature: str, args: dict[str, Any], language: str = "en") -> d
         raise Forbidden("AI features are turned off on this installation", code="ai_disabled")
     if feature == "ask" and not (args.get("question") or "").strip():
         raise Invalid("Enter a question", details={"field": "question"})
+    rate_limit(f"ai:{ctx.user.id}", s.ai_requests_per_minute_per_user)
     used = usage(ctx)
     if used["requests_today"] >= s.ai_requests_per_day:
         raise TooManyRequests("The daily AI request limit is used up")
     task, collect = FEATURES[feature]
     sources = collect(ctx, args)
     provider, fell_back = PROVIDERS[s.ai_provider](), False
+    if provider.name == "openai_compatible" and not ctx.org.external_ai:
+        provider = LocalProvider()
     if not sources:
         answer, provider = Completion(""), LocalProvider()
     else:
-        over_budget = provider.name != "local" and used["tokens_this_month"] >= s.ai_tokens_per_month
+        over_budget = provider.name != "local" and (
+            used["tokens_this_month"] >= s.ai_tokens_per_month
+            or (s.ai_cost_per_month is not None and used["cost_this_month"] >= s.ai_cost_per_month))
+        # A slow provider must not hold a database connection: everything it needs has been read already.
+        ctx.db.commit()
         try:
             if over_budget:
-                raise AppError("Monthly token limit reached")
+                raise AppError("Monthly limit reached")
             answer = provider.complete(task, args.get("question"), sources, language)
         except (httpx.HTTPError, AppError, KeyError, IndexError, TypeError, ValueError) as exc:
             log.warning("ai provider failed, using local", extra={"provider": provider.name,

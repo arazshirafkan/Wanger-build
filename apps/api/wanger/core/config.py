@@ -55,7 +55,14 @@ class Settings(BaseSettings):
     ai_api_key: str | None = None
     ai_model: str | None = None
     ai_timeout_seconds: float = 45
+    ai_retries: int = Field(default=2, ge=0, le=5)
     ai_requests_per_day: int = 200
+    ai_requests_per_minute_per_user: int = 10
+    ai_redact_contacts: bool = True  # e-mail addresses and phone numbers are masked before text leaves the server
+    # Prices per million tokens in the currency of your provider's bill. With a monthly limit they cap the spend.
+    ai_input_price: float = 0
+    ai_output_price: float = 0
+    ai_cost_per_month: float | None = None
     ai_tokens_per_month: int = 2_000_000
 
     webhook_allow_private_networks: bool = False

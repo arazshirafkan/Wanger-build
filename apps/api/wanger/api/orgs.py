@@ -51,6 +51,7 @@ class OrgProfile(BaseModel):
     engineering_standards: str | None = Field(None, max_length=20000)
     separation_of_duties: bool | None = None
     require_mfa: bool | None = None
+    external_ai: bool | None = None
     data_retention_days: int | None = Field(None, ge=30, le=36500)
 
     @field_validator("timezone")

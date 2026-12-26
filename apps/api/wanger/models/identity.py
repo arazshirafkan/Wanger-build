@@ -101,6 +101,8 @@ class Organization(Base, Versioned):
     engineering_standards: Mapped[str | None] = long()
     separation_of_duties: Mapped[bool] = flag(False)
     require_mfa: Mapped[bool] = flag(False)
+    # Project text leaves the installation only when the organization itself has agreed to it.
+    external_ai: Mapped[bool] = flag(False)
     data_retention_days: Mapped[int | None] = integer(lo=30)
 
 

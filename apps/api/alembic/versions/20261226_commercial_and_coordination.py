@@ -147,6 +147,8 @@ def upgrade() -> None:
     op.add_column('invoices', sa.Column('retention_percent', sa.Numeric(precision=9, scale=4), nullable=True))
     op.add_column('invoices', sa.Column('retention_amount', sa.Numeric(precision=20, scale=4), nullable=False, server_default='0'))
     op.add_column('invoices', sa.Column('retention_released', sa.Numeric(precision=20, scale=4), nullable=False, server_default='0'))
+    op.add_column("organizations", sa.Column("external_ai", sa.Boolean(), nullable=False, server_default=sa.false()))
+    op.alter_column("organizations", "external_ai", server_default=None)
     # Invoices recorded before this release keep a retention of zero: what is payable on them must not change.
     for column in ("retention_amount", "retention_released"):
         op.alter_column("invoices", column, server_default=None)
@@ -166,6 +168,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("organizations", "external_ai")
     op.drop_column('invoices', 'retention_released')
     op.drop_column('invoices', 'retention_amount')
     op.drop_column('invoices', 'retention_percent')

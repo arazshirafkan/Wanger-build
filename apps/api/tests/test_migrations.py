@@ -46,3 +46,14 @@ def test_every_tenant_table_is_named_in_a_policy_migration():
         spec.loader.exec_module(module)
         policies |= set(getattr(module, "TABLES", ()))
     assert set(TENANT_TABLES) <= policies
+
+
+def test_migrated_database_has_every_check_constraint_of_the_models(db):
+    """Alembic does not compare check constraints, so a forgotten one would go unnoticed."""
+    from sqlalchemy import CheckConstraint, text
+    wanted = {(t.name, str(c.name) if str(c.name).startswith("ck_") else f"ck_{t.name}_{c.name}")
+              for t in Base.metadata.tables.values() for c in t.constraints if isinstance(c, CheckConstraint)}
+    present = {tuple(r) for r in db.execute(text(
+        "select conrelid::regclass::text, conname from pg_constraint where contype = 'c'"))}
+    shorten = {(t, n[:63]) for t, n in wanted}
+    assert sorted(shorten - present) == []

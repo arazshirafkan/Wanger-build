@@ -26,19 +26,22 @@ export function SignIn({ register }: { register?: boolean }) {
   const go = useNavigate();
   const [params] = useSearchParams();
   const me = useMe();
-  const [v, setV] = useState({ name: "", email: params.get("email") ?? "", password: "" });
+  const [v, setV] = useState({ name: "", email: params.get("email") ?? "", password: "", code: "" });
   const next = pending() ? "/invitation" : safeNext(params.get("next"));
   const run = useMutation<Me>({
-    mutationFn: () => post(register ? "/auth/register" : "/auth/login", register ? { ...v, locale: i18n.language } : { email: v.email, password: v.password }),
+    mutationFn: () => post(register ? "/auth/register" : "/auth/login", register ? { name: v.name, email: v.email, password: v.password, locale: i18n.language } : { email: v.email, password: v.password, code: v.code || undefined }),
     onSuccess: (data) => { client.clear(); client.setQueryData(["me"], data); void go(next, { replace: true }); },
   });
   if (me.data && !run.isPending) return <Navigate to={next} replace />;
   const errors = run.error instanceof ApiError ? run.error.fields : {};
+  // The password was right and a second factor is needed. The field stays until sign-in succeeds.
+  const second = !register && run.error instanceof ApiError && ["mfa_required", "bad_code"].includes(run.error.code) || !!v.code;
   const input = (k: keyof typeof v, label: string, type: string, auto: string, hint?: string) => <Field label={t(label)} required error={errors[k] && t(errors[k]!)} hint={hint && t(hint)}>{(p) => <input {...p} type={type} dir={k === "name" ? "auto" : "ltr"} autoComplete={auto} required className="field" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />}</Field>;
   return (
     <Frame title={register ? t("Create an account") : t("Sign in")}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); run.mutate(); }}>
       {register && input("name", "Your name", "text", "name")}{input("email", "E-mail address", "email", "email")}{input("password", "Password", "password", register ? "new-password" : "current-password", register ? "At least 10 characters" : undefined)}
-      {run.error && <Notice tone="bad">{errorText(run.error, t)}</Notice>}
+      {second && <Field label={t("Verification code")} required hint={t("From your authenticator app, or one of your recovery codes.")}>{(p) => <input {...p} autoFocus dir="ltr" autoComplete="one-time-code" required className="field font-mono" value={v.code} onChange={(e) => setV({ ...v, code: e.target.value })} />}</Field>}
+      {run.error && !(run.error instanceof ApiError && run.error.code === "mfa_required") && <Notice tone="bad">{errorText(run.error, t)}</Notice>}
       <Button type="submit" kind="primary" className="w-full" busy={run.isPending}>{register ? t("Create an account") : t("Sign in")}</Button>
       <p className="flex flex-wrap justify-between gap-2">{register ? <Link className="text-blue-2 hover:underline" to={`/login?${params}`}>{t("I already have an account")}</Link> : <><Link className="text-blue-2 hover:underline" to={`/register?${params}`}>{t("Create an account")}</Link><Link className="text-blue-2 hover:underline" to="/forgot-password">{t("Forgot password?")}</Link></>}</p>
     </form></Frame>

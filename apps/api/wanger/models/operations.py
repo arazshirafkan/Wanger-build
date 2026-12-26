@@ -201,6 +201,33 @@ class DocumentRevision(Base, ProjectRecord):
     decided_by_id: Mapped[uuid.UUID | None] = ref("users", ro=True)
 
 
+class Transmittal(Base, ProjectRecord):
+    """Proof of which revisions were sent to whom. Sending freezes the revision of every listed document."""
+
+    __tablename__ = "transmittals"
+    number: Mapped[str] = s(40, ro=True)
+    subject: Mapped[str] = s(200, req=True)
+    recipient: Mapped[str] = s(200, req=True)
+    supplier_id: Mapped[uuid.UUID | None] = ref("suppliers")
+    purpose: Mapped[str] = choice("construction approval information tender as_built", "information")
+    reply_due: Mapped[dt.date | None] = date()
+    message: Mapped[str | None] = long()
+    status: Mapped[str] = status("draft sent acknowledged void")
+    sent_at: Mapped[dt.datetime | None] = ts(ro=True)
+    acknowledged_by: Mapped[str | None] = s(200, ro=True)
+    acknowledged_on: Mapped[dt.date | None] = date(ro=True)
+
+
+class TransmittalItem(Base, Line):
+    __tablename__ = "transmittal_items"
+    transmittal_id: Mapped[uuid.UUID] = ref("transmittals", req=True)
+    document_id: Mapped[uuid.UUID] = ref("documents", req=True)
+    copies: Mapped[int] = integer(default=1, lo=1, hi=100)
+    revision_id: Mapped[uuid.UUID | None] = ref("document_revisions", ro=True)
+    revision_label: Mapped[str | None] = s(20, ro=True)
+    sha256: Mapped[str | None] = s(64, ro=True)
+
+
 class Attachment(Base, ProjectRecord):
     """Photo or file attached to any project record."""
 
@@ -217,6 +244,26 @@ class Attachment(Base, ProjectRecord):
 
 
 # --- collaboration -----------------------------------------------------------------------------------------
+
+
+class ModelIssue(Base, ProjectRecord):
+    """An issue found in a building model, exchanged with other programs as BCF."""
+
+    __tablename__ = "model_issues"
+    __table_args__ = (Index("uq_model_issues_guid", "project_id", "guid", unique=True,
+                            postgresql_where=text("deleted_at is null")),)
+    number: Mapped[str] = s(40, ro=True)
+    title: Mapped[str] = s(200, req=True)
+    kind: Mapped[str] = choice("clash issue request remark", "issue")
+    priority: Mapped[str] = choice("low normal high critical", "normal")
+    assignee_id: Mapped[uuid.UUID | None] = ref("users")
+    due_date: Mapped[dt.date | None] = date()
+    document_id: Mapped[uuid.UUID | None] = ref("documents")
+    description: Mapped[str | None] = long()
+    status: Mapped[str] = status("open in_progress resolved closed")
+    guid: Mapped[str] = s(36, ro=True)  # the same topic keeps this id in every program
+    # What the file says about the author, the elements (IFC GlobalIds) and the camera. Kept for re-export.
+    bcf: Mapped[dict] = data(ro=True)
 
 
 class Rfi(Base, ProjectRecord):

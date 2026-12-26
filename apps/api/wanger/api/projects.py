@@ -34,7 +34,7 @@ from ..core.resource import (
 )
 from ..core.resource import _approvers as approvers
 from ..core.storage import INLINE, get_storage, receive
-from ..services import ai, estimating, exports, files, finance, graph, intelligence, schedule, sync
+from ..services import ai, cashflow, estimating, exports, files, finance, graph, intelligence, schedule, sync
 from .deps import OrgCtx, ProjectCtx, reply
 from .orgs import history_rows
 
@@ -449,6 +449,34 @@ def export_cost_report(ctx: ProjectCtx, format: Format = "xlsx"):
     return download(body, f"{ctx.project.code}-cost-report", format)
 
 
+@router.get("/cash-flow", tags=["Cost"])
+def cash_flow(ctx: ProjectCtx):
+    """Money in and out by month: recorded payments, then what invoices, orders, contracts and the forecast imply."""
+    ctx.require("cost.read")
+    return reply(cashflow.project_cash_flow(ctx))
+
+
+@router.get("/cash-flow/export", tags=["Cost"])
+def export_cash_flow(ctx: ProjectCtx, format: Format = "xlsx"):
+    ctx.require("cost.read")
+    assert ctx.project
+    flow = cashflow.project_cash_flow(ctx)
+    cols = [*cashflow.COLUMNS, "net", "cumulative"]
+    header = ["Month", *(c.replace("_", " ").capitalize() for c in cols)]
+    rows = [[f"{r['month']:%Y-%m}", *(r[c] for c in cols)] for r in flow["months"]]
+    body = exports.render(format, f"Cash flow {ctx.project.code}",
+                          f"{ctx.project.name}. All amounts in {flow['currency']}.", header, rows,
+                          [16] + [28] * len(cols), flow["assumptions"])
+    return download(body, f"{ctx.project.code}-cash-flow", format)
+
+
+@router.get("/contracts/{contract_id}/statement", tags=["Contract"])
+def contract_statement(contract_id: uuid.UUID, ctx: ProjectCtx):
+    ctx.require("contracts.read")
+    ctx.require("cost.read")
+    return reply(finance.contract_statement(ctx, fetch(ctx, REGISTRY["contracts"], contract_id)))
+
+
 @router.get("/ledger", tags=["Cost"])
 def ledger(ctx: ProjectCtx, budget_line_id: str | None = None, source_id: uuid.UUID | None = None,
            kind: str | None = None, page: Annotated[int, Query(ge=1)] = 1):
@@ -517,7 +545,7 @@ def compare_bids(rfq_id: uuid.UUID, ctx: ProjectCtx):
         (x.quotation_id, x.rfq_line_id): x.unit_price
         for x in lines_of(ctx, REGISTRY["quotations"], "lines", [q.id for q in quotes])}
     names = label_ids(ctx, "suppliers", {q.supplier_id for q in quotes})
-    today = finance.today()
+    today = finance.today(ctx)
     bids: list[dict[str, Any]] = []
     for q in quotes:
         rate, source = finance.exchange_rate(ctx, q.currency, ctx.project.currency, q.quoted_on)

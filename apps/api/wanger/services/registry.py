@@ -169,7 +169,7 @@ def _award(ctx: Ctx, q: m.Quotation, _data: dict) -> None:
     prices = {line.rfq_line_id: line for line in lines_of(ctx, REGISTRY["quotations"], "lines", [q.id])}
     if not prices:
         raise Invalid("The quotation has no prices")
-    today = finance.today()
+    today = finance.today(ctx)
     po = m.PurchaseOrder(
         id=uuid.uuid4(), organization_id=ctx.org.id, project_id=ctx.project_id, created_by_id=ctx.user.id,
         number=next_number(ctx, "PO"), title=rfq.title, supplier_id=q.supplier_id, quotation_id=q.id,
@@ -206,6 +206,32 @@ def _order_approved_supplier(ctx: Ctx, po: m.PurchaseOrder, data: dict) -> None:
     if supplier and supplier.status == "suspended":
         raise Conflict(f"{supplier.name} is suspended", code="invalid_state")
     finance.issue_order(ctx, po, data)
+
+
+def _transmittal_send(ctx: Ctx, tr: m.Transmittal, _data: dict) -> None:
+    """Write down exactly which revision of every document goes out. Later revisions do not change this record."""
+    items = lines_of(ctx, REGISTRY["transmittals"], "items", [tr.id])
+    if not items:
+        raise Invalid("Add at least one document first")
+    if len({i.document_id for i in items}) < len(items):
+        raise Invalid("A document is listed twice")
+    for item in items:
+        doc = ctx.db.get(m.Document, item.document_id)
+        assert doc
+        rev = ctx.db.get(m.DocumentRevision, doc.current_revision_id) if doc.current_revision_id else None
+        if rev is None and tr.purpose == "approval":
+            rev = ctx.db.scalars(select(m.DocumentRevision).where(
+                m.DocumentRevision.document_id == doc.id, m.DocumentRevision.status == "in_review",
+                m.DocumentRevision.deleted_at.is_(None)).order_by(m.DocumentRevision.created_at.desc())).first()
+        if rev is None:
+            raise Invalid(f"{doc.number} has no approved revision. Unapproved documents can only be sent for approval")
+        item.revision_id, item.revision_label, item.sha256 = rev.id, rev.label, rev.sha256
+    tr.sent_at = _now()
+
+
+def _issue_before(ctx: Ctx, issue: m.ModelIssue, *_: Any) -> None:
+    issue.guid = issue.guid or str(uuid.uuid4())
+    issue.bcf = issue.bcf or {}
 
 
 def _delivery_before(ctx: Ctx, d: m.Delivery, *_: Any) -> None:
@@ -392,13 +418,18 @@ register(Resource(m.Expense, "cost", "Expense", title="description", prefix="EXP
 register(Resource(m.Invoice, "cost", "Invoice", title="supplier_reference", prefix="INV", editable=("draft",),
                   sort="-invoice_date", lines={"lines": m.InvoiceLine}, before_save=finance.total_invoice,
                   transitions=_flow(
-                      ("submit", T("submitted", ("draft",), hook=finance.require_lines, tone="positive")),
+                      ("submit", T("submitted", ("draft",), hook=finance.submit_invoice, tone="positive")),
                       ("approve", T("approved", ("submitted",), "approve", hook=finance.approve_invoice,
                                     tone="positive")),
                       ("void", T("void", ("approved",), "approve", hook=finance.void_invoice, tone="danger")))))
 register(Resource(m.Payment, "cost", "Payment", title="reference", prefix="PAY", write="approve", sort="-paid_on",
                   operations=("create",), before_save=_no_self_payment_edit, after_save=finance.record_payment,
                   transitions={"void": T("void", ("recorded",), "approve", hook=finance.void_payment, tone="danger")}))
+register(Resource(m.RetentionRelease, "cost", "Retention release", title="reason", prefix="RET", editable=("draft",),
+                  before_save=finance.check_release, transitions=_flow(
+                      ("approve", T("approved", ("submitted",), "approve", hook=finance.approve_release,
+                                    tone="positive")),
+                      ("void", T("void", ("approved",), "approve", hook=finance.void_release, tone="danger")))))
 
 # --- procurement ---------------------------------------------------------------------------------------------
 
@@ -440,12 +471,13 @@ register(Resource(m.GoodsReceipt, "site", "Goods receipt", title="delivery_note"
 
 register(Resource(m.Contract, "contracts", "Contract", title="title", prefix="CON", editable=("draft",),
                   search=("number", "title", "reference"), lines={"parties": m.ContractParty},
-                  before_save=_date_order("start_date", "end_date"), transitions={
+                  before_save=finance.contract_before, transitions={
                       "submit": T("submitted", ("draft",), tone="positive"),
-                      "activate": T("active", ("submitted",), "approve", tone="positive"),
+                      "activate": T("active", ("submitted",), "approve", hook=finance.activate_contract,
+                                    tone="positive"),
                       "reopen": T("draft", ("submitted",)),
-                      "complete": T("completed", ("active",), "approve"),
-                      "terminate": T("terminated", ("active",), "approve", tone="danger")}))
+                      "complete": T("completed", ("active",), "approve", hook=finance.end_contract),
+                      "terminate": T("terminated", ("active",), "approve", hook=finance.end_contract, tone="danger")}))
 register(Resource(m.ContractObligation, "contracts", "Obligation", title="title", sort="due_date", transitions={
     "meet": T("met", ("open", "missed"), tone="positive"), "miss": T("missed", ("open",), tone="danger"),
     "waive": T("waived", ("open", "missed"), "approve")}))
@@ -498,6 +530,18 @@ register(Resource(m.Document, "documents", "Document", title="title", sort="numb
 register(Resource(m.DocumentRevision, "documents", "Revision", title="label", operations=(), transitions={
     "approve": T("approved", ("in_review",), "approve", hook=_revision_approved, tone="positive"),
     "reject": T("rejected", ("in_review",), "approve", tone="danger")}))
+register(Resource(m.Transmittal, "documents", "Transmittal", title="subject", prefix="TRM", editable=("draft",),
+                  search=("number", "subject", "recipient"), lines={"items": m.TransmittalItem}, transitions={
+                      "send": T("sent", ("draft",), hook=_transmittal_send, tone="positive"),
+                      "acknowledge": T("acknowledged", ("sent",), fields={
+                          "acknowledged_by": True, "acknowledged_on": True}, tone="positive"),
+                      "void": T("void", ("draft", "sent"), tone="danger")}))
+register(Resource(m.ModelIssue, "collaboration", "Model issue", title="title", prefix="MI", before_save=_issue_before,
+                  search=("number", "title", "description"), transitions={
+                      "start": T("in_progress", ("open",)),
+                      "resolve": T("resolved", ("open", "in_progress"), tone="positive"),
+                      "close": T("closed", ("open", "in_progress", "resolved")),
+                      "reopen": T("open", ("resolved", "closed"))}))
 register(Resource(m.Rfi, "collaboration", "RFI", title="subject", prefix="RFI", editable=("draft", "open"),
                   search=("number", "subject", "question"), transitions={
                       "open": T("open", ("draft",), tone="positive"),

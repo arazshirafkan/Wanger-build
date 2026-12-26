@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Copy, KeyRound, Trash2, UserPlus, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { DateInput, Combobox } from "@/components/inputs";
@@ -8,11 +8,11 @@ import { RecordView } from "@/components/record";
 import { Button, Confirm, Dialog, errorText, Failed, Field, IconButton, Loading, Notice, Panel, Select, Status, Tabs, TitleBlock, toast, Scroll } from "@/components/ui";
 import { api, BASE, del, get, patch, post, put, type Rec } from "@/lib/api";
 import { date, dateTime, number, today } from "@/lib/format";
-import { LANGUAGES, words } from "@/lib/i18n";
-import { client, signOut, useMe, useWorkspace } from "@/lib/session";
-import { changeLanguage, Page } from "./shell";
+import { words } from "@/lib/i18n";
+import { client, useWorkspace } from "@/lib/session";
+import { Page } from "./shell";
 
-const save = async (work: Promise<unknown>, t: (s: string) => string, done = "Saved") => {
+export const save = async (work: Promise<unknown>, t: (s: string) => string, done = "Saved") => {
   try { await work; toast(t(done)); await client.invalidateQueries(); return true; } catch (e) { toast(errorText(e, t), "bad"); return false; }
 };
 export function useRegions() {
@@ -40,7 +40,7 @@ export function OrgSettings() {
   const weekday = (n: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + n)));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const keys = ["name", "country", "region", "timezone", "currency", "measurement_system", "calendar", "date_format", "number_locale", "quantity_decimals", "rounding", "weekend_days", "hours_per_day", "engineering_standards", "separation_of_duties", "data_retention_days"];
+    const keys = ["name", "country", "region", "timezone", "currency", "measurement_system", "calendar", "date_format", "number_locale", "quantity_decimals", "rounding", "weekend_days", "hours_per_day", "engineering_standards", "separation_of_duties", "require_mfa", "data_retention_days"];
     const body = Object.fromEntries(keys.filter((k) => JSON.stringify(v[k]) !== JSON.stringify(w.org[k])).map((k) => [k, v[k] === "" ? null : ["quantity_decimals", "data_retention_days"].includes(k) ? Number(v[k]) : v[k]]));
     if (Object.keys(body).length) await save(patch(w.orgPath, { ...body, version: w.org.version }), t);
   };
@@ -55,7 +55,8 @@ export function OrgSettings() {
         <Panel title={t("Money and units")}><div className="grid gap-4 p-4 sm:grid-cols-2">{pick("currency", "Main currency", w.meta.currencies.map((c) => currency(c.code)), "New projects start with this currency. Existing amounts are not converted.")}{pick("measurement_system", "Units offered first", [{ value: "metric", label: "Metric" }, { value: "imperial", label: "Imperial" }])}{pick("rounding", "Rounding of money", [{ value: "half_up", label: "Half up" }, { value: "half_even", label: "Half to even" }])}{text("quantity_decimals", "Decimals shown for quantities", undefined, "numeric")}</div></Panel>
         <Panel title={t("Dates and working time")}><div className="grid gap-4 p-4 sm:grid-cols-2">{pick("calendar", "Calendar", CALENDARS)}{pick("date_format", "Date format", [{ value: "short", label: "Short" }, { value: "medium", label: "Medium" }, { value: "long", label: "Long" }, { value: "iso", label: "ISO 8601" }])}{text("number_locale", "Number format locale", "For example en-GB, de-DE or fa-IR. Empty follows the language.")}{text("hours_per_day", "Working hours per day", undefined, "numeric")}
           <fieldset className="sm:col-span-2"><legend className="mb-1 text-[13px] font-medium">{t("Weekend days")}</legend><div className="flex flex-wrap gap-x-5 gap-y-2">{[0, 1, 2, 3, 4, 5, 6].map((n) => <label key={n} className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-blue" checked={v.weekend_days.includes(n)} onChange={(e) => setV({ ...v, weekend_days: e.target.checked ? [...v.weekend_days, n].sort() : v.weekend_days.filter((x: number) => x !== n) })} />{weekday(n)}</label>)}</div><p className="mt-1 text-[13px] text-soft">{t("Schedules skip these days and the holidays you register.")}</p></fieldset></div></Panel>
-        <Panel title={t("Rules")}><div className="space-y-4 p-4"><label className="flex gap-3"><input type="checkbox" className="mt-0.5 size-5 accent-blue" checked={!!v.separation_of_duties} onChange={(e) => setV({ ...v, separation_of_duties: e.target.checked })} /><span><span className="font-medium">{t("Separate requesting from approving")}</span><span className="block text-soft">{t("People cannot approve records they created or submitted themselves.")}</span></span></label>
+        <Panel title={t("Rules")}><div className="space-y-4 p-4"><label className="flex gap-3"><input type="checkbox" className="mt-0.5 size-5 accent-blue" checked={!!v.require_mfa} onChange={(e) => setV({ ...v, require_mfa: e.target.checked })} /><span><span className="font-medium">{t("Require two-step verification")}</span><span className="block text-soft">{t("Members without it cannot open this organization until they turn it on in their account settings.")}</span></span></label>
+          <label className="flex gap-3"><input type="checkbox" className="mt-0.5 size-5 accent-blue" checked={!!v.separation_of_duties} onChange={(e) => setV({ ...v, separation_of_duties: e.target.checked })} /><span><span className="font-medium">{t("Separate requesting from approving")}</span><span className="block text-soft">{t("People cannot approve records they created or submitted themselves.")}</span></span></label>
           <Field label={t("Engineering standards in use")} hint={t("Free text shown to your teams. The application does not check compliance.")}>{(p) => <textarea {...p} rows={3} className="field" value={v.engineering_standards ?? ""} onChange={on("engineering_standards")} />}</Field></div></Panel>
         {can && <div className="flex justify-end"><Button type="submit" kind="primary">{t("Save changes")}</Button></div>}
       </fieldset></form>
@@ -83,7 +84,7 @@ export function Members() {
   return (
     <Page className="max-w-5xl"><TitleBlock title={t("Members and roles")} cells={[[t("Active members"), `${number(members.data?.filter((m) => m.is_active).length ?? null)}${w.org.limits.members ? ` / ${number(w.org.limits.members)}` : ""}`]]} actions={can && <Button kind="primary" onClick={() => setInviting(true)}><UserPlus />{t("Invite someone")}</Button>} />
       <div className="sheet"><Tabs tabs={[
-        { value: "members", label: t("Members"), content: !members.data ? <Loading /> : <ul className="divide-y">{members.data.map((m) => <li key={m.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><span className="min-w-0 flex-1 basis-56"><bdi className="font-medium">{m.name}</bdi>{!m.is_active && <span className="ms-2 text-[13px] text-warn">{t("Deactivated")}</span>}<bdi className="block text-soft">{m.email}</bdi></span>{can ? <><Select aria-label={t("Role of {{name}}", { name: m.name })} className="w-52" value={m.role_id} onChange={(e) => void save(patch(`${w.orgPath}/members/${m.id}`, { role_id: e.target.value }), t)} options={options} /><Button size="sm" onClick={() => m.is_active ? setDisabling(m) : void save(patch(`${w.orgPath}/members/${m.id}`, { is_active: true }), t)}>{m.is_active ? t("Deactivate") : t("Reactivate")}</Button></> : <span>{t(m.role)}</span>}</li>)}</ul> },
+        { value: "members", label: t("Members"), content: !members.data ? <Loading /> : <ul className="divide-y">{members.data.map((m) => <li key={m.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><span className="min-w-0 flex-1 basis-56"><bdi className="font-medium">{m.name}</bdi>{!m.is_active && <span className="ms-2 text-[13px] text-warn">{t("Deactivated")}</span>}{m.mfa_enabled === false && <span className="ms-2 text-[13px] text-soft">{t("No two-step verification")}</span>}<bdi className="block text-soft">{m.email}</bdi></span>{can ? <><Select aria-label={t("Role of {{name}}", { name: m.name })} className="w-52" value={m.role_id} onChange={(e) => void save(patch(`${w.orgPath}/members/${m.id}`, { role_id: e.target.value }), t)} options={options} /><Button size="sm" onClick={() => m.is_active ? setDisabling(m) : void save(patch(`${w.orgPath}/members/${m.id}`, { is_active: true }), t)}>{m.is_active ? t("Deactivate") : t("Reactivate")}</Button></> : <span>{t(m.role)}</span>}</li>)}</ul> },
         ...(can ? [{ value: "invites", label: t("Invitations"), count: invites.data?.length, content: !invites.data?.length ? <p className="p-4 text-soft">{t("No open invitations.")}</p> : <ul className="divide-y">{invites.data.map((i) => <li key={i.id} className="flex items-center gap-3 px-4 py-3"><span className="flex-1"><bdi className="font-medium">{i.email}</bdi><span className="block text-soft">{t(i.role)}, {t("valid until {{date}}", { date: dateTime(i.expires_at) })}</span></span><Button size="sm" onClick={() => void save(del(`${w.orgPath}/invitations/${i.id}`), t, "Invitation withdrawn")}>{t("Withdraw")}</Button></li>)}</ul> }] : []),
         { value: "roles", label: t("Roles"), content: <div>{can && <div className="border-b p-3"><Button size="sm" onClick={() => setEditing({ name: "", permissions: [] })}>{t("New role")}</Button></div>}<ul className="divide-y">{(roles.data ?? []).map((r) => <li key={r.id} className="flex items-center gap-3 px-4 py-3"><span className="flex-1"><span className="font-medium">{t(r.name)}</span><span className="block text-soft">{r.builtin ? t("Built in") : t("Custom")}, {t("{{n}} permissions", { n: number(r.permissions.length) })}</span></span><Button size="sm" onClick={() => setEditing(r)}>{r.builtin || !can ? t("View") : t("Edit")}</Button></li>)}</ul></div> },
       ]} /></div>
@@ -176,22 +177,3 @@ export function ProjectSettings() {
 }
 
 /** Personal settings, outside any organization. */
-export function Account({ frame }: { frame: (c: ReactNode) => ReactNode }) {
-  const { t, i18n } = useTranslation();
-  const { data: me } = useMe();
-  const sessions = useQuery<Rec[]>({ queryKey: ["sessions"], queryFn: () => get("/auth/sessions") });
-  const [name, setName] = useState(me!.user.name), [pw, setPw] = useState({ current_password: "", new_password: "" });
-  const [error, setError] = useState<unknown>(null);
-  const change = async (e: FormEvent) => { e.preventDefault(); setError(null); try { await post("/auth/password", pw); setPw({ current_password: "", new_password: "" }); toast(t("Password changed. Other devices were signed out.")); void sessions.refetch(); } catch (x) { setError(x); } };
-  return frame(
-    <Page className="max-w-3xl"><TitleBlock title={t("Account settings")} />
-      <div className="space-y-4">
-        {!me!.user.email_verified && <Notice tone="warn">{t("Your e-mail address is not confirmed yet.")} <button type="button" className="underline" onClick={() => void save(post("/auth/verify-email/resend"), t, "A new link is on its way.")}>{t("Send the link again")}</button></Notice>}
-        <Panel title={t("Profile")}><form className="grid gap-4 p-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(patch("/auth/me", { name }), t); }}><Field label={t("Name")}>{(p) => <input {...p} className="field" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />}</Field><Field label={t("E-mail address")}>{(p) => <input {...p} className="field" dir="ltr" disabled value={me!.user.email} />}</Field><Field label={t("Language")}>{(p) => <Select {...p} value={i18n.language} onChange={(e) => void changeLanguage(e.target.value, true)} options={LANGUAGES.map((l) => ({ value: l.code, label: l.name }))} />}</Field><div className="flex items-end justify-end"><Button type="submit" kind="primary" disabled={!name.trim()}>{t("Save changes")}</Button></div></form></Panel>
-        <Panel title={t("Password")}><form className="grid gap-4 p-4 sm:grid-cols-2" onSubmit={(e) => void change(e)}><input type="email" autoComplete="username" hidden readOnly value={me!.user.email} /><Field label={t("Current password")}>{(p) => <input {...p} type="password" autoComplete="current-password" className="field" value={pw.current_password} onChange={(e) => setPw({ ...pw, current_password: e.target.value })} />}</Field><Field label={t("New password")} hint={t("At least 10 characters")}>{(p) => <input {...p} type="password" autoComplete="new-password" className="field" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} />}</Field>{error !== null && <Notice tone="bad" className="sm:col-span-2">{errorText(error, t)}</Notice>}<div className="sm:col-span-2 sm:text-end"><Button type="submit" disabled={!pw.current_password || !pw.new_password}>{t("Change password")}</Button></div></form></Panel>
-        <Panel title={t("Signed-in devices")}><ul className="divide-y">{(sessions.data ?? []).map((s) => <li key={s.id} className="flex items-center gap-3 px-4 py-3"><span className="min-w-0 flex-1"><bdi className="block truncate" dir="ltr">{s.user_agent || "–"}</bdi><span className="text-soft">{t("last used: {{date}}", { date: dateTime(s.last_seen_at) })}</span></span>{s.current ? <span className="text-good">{t("This device")}</span> : <Button size="sm" onClick={() => void save(del(`/auth/sessions/${s.id}`), t, "Signed out")}>{t("Sign out")}</Button>}</li>)}</ul></Panel>
-        <Button onClick={() => void signOut()}>{t("Sign out")}</Button>
-      </div>
-    </Page>,
-  );
-}

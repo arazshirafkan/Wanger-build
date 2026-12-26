@@ -5,7 +5,7 @@ import { Fragment, type ReactNode, Suspense, useEffect, useMemo, useRef, useStat
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { Button, cn, Confirm, Failed, IconButton, Loading, Menu, useDebounced } from "@/components/ui";
-import { get, type Page as List, patch, post, query, type Rec } from "@/lib/api";
+import { ApiError, get, type Page as List, patch, post, query, type Rec } from "@/lib/api";
 import { LANGUAGES, setLanguage, words } from "@/lib/i18n";
 import { allowed, ORG_NAV, PROJECT_NAV } from "@/lib/nav";
 import { useQueue } from "@/lib/offline";
@@ -42,7 +42,7 @@ export function WorkspaceLayout() {
   useEffect(() => { if (orgId) localStorage.setItem("wanger-last", `/o/${orgId}${projectId ? `/p/${projectId}` : ""}`); }, [orgId, projectId]);
   return (
     <RequireSession>
-      <WorkspaceProvider key={`${orgId}/${projectId ?? ""}`} fallback={<Loading />} failed={(e) => <Page><Failed error={e} retry={() => void client.invalidateQueries()} /><Link className="ms-5 text-blue-2 underline" to="/app">{t("Choose another organization")}</Link></Page>}>
+      <WorkspaceProvider key={`${orgId}/${projectId ?? ""}`} fallback={<Loading />} failed={(e) => <Page><Failed error={e} retry={() => void client.invalidateQueries()} />{e instanceof ApiError && e.code === "mfa_required" && <Link className="ms-5 text-blue-2 underline" to="/account">{t("Open account settings")}</Link>}<Link className="ms-5 text-blue-2 underline" to="/app">{t("Choose another organization")}</Link></Page>}>
         <Shell />
       </WorkspaceProvider>
     </RequireSession>

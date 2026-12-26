@@ -24,7 +24,8 @@ const CostReport = page(() => import("./pages/cost"), "CostReport"), Estimate = 
 const Insights = page(() => import("./pages/intelligence"), "Insights"), Impact = page(() => import("./pages/intelligence"), "Impact"), Assistant = page(() => import("./pages/intelligence"), "Assistant");
 const org = () => import("./pages/org"), settings = () => import("./pages/settings");
 const Portfolio = page(org, "Portfolio"), MyWork = page(org, "MyWork"), Notifications = page(org, "Notifications"), SupplierPerformance = page(org, "SupplierPerformance"), Audit = page(org, "Audit");
-const OrgSettings = page(settings, "OrgSettings"), Members = page(settings, "Members"), Integrations = page(settings, "Integrations"), ProjectSettings = page(settings, "ProjectSettings"), Account = page(settings, "Account");
+const Account = page(() => import("./pages/account"), "Account");
+const OrgSettings = page(settings, "OrgSettings"), Members = page(settings, "Members"), Integrations = page(settings, "Integrations"), ProjectSettings = page(settings, "ProjectSettings");
 
 function Root() {
   const { t } = useTranslation();

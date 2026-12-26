@@ -447,7 +447,7 @@ def supplier_performance(ctx: OrgCtx, supplier_id: uuid.UUID | None = None):
 @router.get("/orgs/{org_id}/exchange", tags=["Cost"])
 def exchange(ctx: OrgCtx, amount: Decimal, source: str, target: str, on: dt.date | None = None):
     """Convert with the recorded rate in force on a date, naming the rate and its source."""
-    rate, origin = finance.exchange_rate(ctx, source, target, on or finance.today())
+    rate, origin = finance.exchange_rate(ctx, source, target, on or finance.today(ctx))
     return reply({"amount": amount, "rate": rate, "result": finance.rnd(ctx, amount * rate, target),
                   "currency": target, "rate_source": origin})
 

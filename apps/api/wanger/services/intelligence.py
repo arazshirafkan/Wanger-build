@@ -368,7 +368,7 @@ def missing_reports(f: Facts) -> Iterator[Insight]:
 
 
 def insights(ctx: Ctx, today: dt.date | None = None, facts: Facts | None = None) -> list[Insight]:
-    facts = facts or Facts(ctx, today or finance.today())
+    facts = facts or Facts(ctx, today or finance.today(ctx))
     found = [i for needs, fn in RULES if all(map(ctx.can, needs)) for i in fn(facts)]
     return sorted(found, key=lambda i: (SEVERITIES.index(i.severity), -(i.impact_days or 0)))
 
@@ -418,7 +418,7 @@ def health(found: list[Insight], ctx: Ctx) -> dict[str, str | None]:
 
 
 def overview(ctx: Ctx) -> dict[str, Any]:
-    today = finance.today()
+    today = finance.today(ctx)
     facts = Facts(ctx, today)
     found = insights(ctx, facts=facts)
     out: dict[str, Any] = {"health": health(found, ctx), "insights": found[:6], "insight_count": len(found),
@@ -464,7 +464,7 @@ def overview(ctx: Ctx) -> dict[str, Any]:
 
 def portfolio_row(ctx: Ctx) -> dict[str, Any]:
     assert ctx.project
-    p, facts = ctx.project, Facts(ctx, finance.today())
+    p, facts = ctx.project, Facts(ctx, finance.today(ctx))
     found = insights(ctx, facts=facts)
     row: dict[str, Any] = {
         "id": p.id, "code": p.code, "name": p.name, "status": p.status, "priority": p.priority,
@@ -513,7 +513,7 @@ def _shift(facts: Facts, tweak: Callable[[Act], None]) -> dict[str, Any]:
 def change_impact(ctx: Ctx, kind: str, record_id: uuid.UUID, days: int | None, new_date: dt.date | None
                   ) -> dict[str, Any]:
     """What-if report. Reads only: nothing is changed and nothing is approved."""
-    f = Facts(ctx, finance.today())
+    f = Facts(ctx, finance.today(ctx))
     ctx.require("planning.read")
     model = {"activity_delay": m.Activity, "delivery_delay": m.Delivery, "change_order": m.ChangeOrder,
              "document_revision": m.Document, "supplier_change": m.Supplier, "material_change": m.Material}.get(kind)

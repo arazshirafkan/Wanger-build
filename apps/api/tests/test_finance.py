@@ -242,3 +242,148 @@ def test_receivables_do_not_count_as_cost(a):
     a.act("invoices", inv["id"], "submit", "approve")
     a.new("payments", invoice_id=inv["id"], paid_on="2026-03-20", amount="9000")
     assert report(a)["actual"] == report(a)["paid"] == 0
+
+
+# --- retention, contract commitments and cash flow -----------------------------------------------------------
+
+
+def invoice(a, amount, expect=201, submit=True, **kw):
+    body = {"supplier_id": a.supplier, "invoice_date": "2026-03-12", "currency": "EUR",
+            "lines": [{"description": "x", "amount": amount}]} | kw
+    inv = a.new("invoices", expect, **body)
+    if submit and expect == 201:
+        a.act("invoices", inv["id"], "submit", "approve")
+        return a.get("invoices", inv["id"])
+    return inv
+
+
+def pay(a, inv, amount, expect=201):
+    return a.new("payments", expect, invoice_id=inv["id"], paid_on="2026-03-20", amount=amount)
+
+
+def test_retention_cannot_be_paid_before_it_is_released(a):
+    con = a.new("contracts", title="Frame", value="5000", currency="EUR", supplier_id=a.supplier, retention_percent="5")
+    a.act("contracts", con["id"], "submit", "activate")
+    inv = invoice(a, "1000", contract_id=con["id"], lines=[{"description": "x", "amount": "1000", "tax_percent": "20"}])
+    assert (D(inv["retention_percent"]), D(inv["retention_amount"]), D(inv["total"])) == (5, 50, 1200)
+    refused = pay(a, inv, "1200", 422)["error"]
+    assert refused["code"] == "overpayment" and "50.00 is held as retention" in refused["message"]
+    pay(a, inv, "1150")
+    pay(a, inv, "0.01", 422)
+    a.new("retention_releases", 422, invoice_id=inv["id"], amount="50.01", reason="Completion")
+    first = a.new("retention_releases", invoice_id=inv["id"], amount="25", reason="Practical completion")
+    pay(a, inv, "25", 422)  # a draft releases nothing
+    a.act("retention_releases", first["id"], "submit", "approve")
+    second = a.new("retention_releases", invoice_id=inv["id"], amount="25", reason="Defects period over")
+    third = a.new("retention_releases", invoice_id=inv["id"], amount="10", reason="Entered twice")
+    a.act("retention_releases", second["id"], "submit", "approve")
+    a.act("retention_releases", third["id"], "submit")
+    a.act("retention_releases", third["id"], "approve", expect=422)
+    paid = pay(a, inv, "50")
+    a.act("retention_releases", second["id"], "void", expect=409)
+    a.act("payments", paid["id"], "void")
+    a.act("retention_releases", second["id"], "void")
+    s = a.p("GET", f"/contracts/{con['id']}/statement")
+    assert [D(s[k]) for k in ("billed", "retention_held", "paid", "payable_now", "to_bill")] == [1000, 25, 1150, 25, 4000]
+    r = report(a)
+    assert (r["actual"], r["paid"], r["outstanding"]) == (1200, 1150, 50)  # retention stays a cost and a debt
+
+
+def test_retention_rounds_like_every_other_amount(a):
+    inv = invoice(a, "333.33", retention_percent="7.5")
+    assert D(inv["retention_amount"]) == D("25.00")
+    inv = invoice(a, "0", submit=False, lines=[{"description": "x", "amount": "10.005", "tax_percent": "50"}])
+    assert (D(inv["subtotal"]), D(inv["tax_amount"]), D(inv["total"])) == (D("10.01"), D("5.01"), D("15.02"))
+
+
+def test_a_contract_with_a_budget_line_is_a_commitment(a):
+    line = setup_budget(a, S="10000", X="500")
+    con = a.new("contracts", title="Facade", value="8000", currency="EUR", supplier_id=a.supplier,
+                budget_line_id=line["S"], end_date="2026-12-01")
+    assert report(a, "S")["committed"] == 0
+    a.act("contracts", con["id"], "submit", "activate")
+    assert report(a, "S")["open_commitment"] == 8000
+    co = a.new("change_orders", title="Louvres", reason="Client", currency="EUR", contract_id=con["id"],
+               schedule_impact_days=10, lines=[{"description": "Louvres", "amount": "600"}])
+    a.act("change_orders", co["id"], "submit", "approve")
+    invoice(a, "0", contract_id=con["id"], lines=[{"description": "Stage 1", "amount": "3000"},
+                                                  {"description": "Extra", "amount": "100", "budget_line_id": line["X"]}])
+    s, x = report(a, "S"), report(a, "X")
+    assert (s["committed"], s["actual"], s["open_commitment"]) == (8600, 3000, 5600)
+    assert (x["actual"], x["open_commitment"]) == (100, 0)
+    statement = a.p("GET", f"/contracts/{con['id']}/statement")
+    assert statement["revised_end_date"] == "2026-12-11" and D(statement["revised"]) == 8600
+    a.act("contracts", con["id"], "complete")
+    assert (report(a, "S")["committed"], report(a, "S")["open_commitment"]) == (3000, 0)
+
+
+def test_contract_rules(a):
+    line = setup_budget(a, S="10000")["S"]
+    a.new("contracts", 422, title="Client", kind="main", value="1", currency="EUR", budget_line_id=line)
+    main = a.new("contracts", title="Client", kind="main", value="1000", currency="EUR")
+    sub = a.new("contracts", title="Sub", value="1000", currency="EUR")
+    invoice(a, "10", 422, contract_id=main["id"])
+    invoice(a, "10", 422, contract_id=sub["id"], direction="receivable")
+    invoice(a, "10", 422, contract_id=sub["id"], currency="USD")
+    inv = invoice(a, "10", submit=False, contract_id=sub["id"])
+    a.act("invoices", inv["id"], "submit")
+    a.act("invoices", inv["id"], "approve", expect=409)  # the contract is still a draft
+
+
+def test_an_order_invoice_must_say_what_it_bills(a):
+    lines = setup_budget(a, C="1000", D="1000")
+    po = order(a, a.supplier, [{"description": "x", "unit": "ea", "quantity": "1", "unit_price": "400",
+                                "budget_line_id": lines["C"]}])
+    pol = po["lines"][0]["id"]
+    vague = invoice(a, "400", submit=False, purchase_order_id=po["id"])
+    assert a.act("invoices", vague["id"], "submit", expect=422)["error"]["code"] == "unmatched_line"
+    moved = invoice(a, "0", submit=False, purchase_order_id=po["id"], lines=[
+        {"description": "x", "amount": "400", "purchase_order_line_id": pol, "budget_line_id": lines["D"]}])
+    a.act("invoices", moved["id"], "submit", expect=422)
+    invoice(a, "0", purchase_order_id=po["id"], lines=[
+        {"description": "x", "amount": "400", "purchase_order_line_id": pol},
+        {"description": "Crane day", "amount": "90", "budget_line_id": lines["D"]}])
+    assert (report(a, "C")["actual"], report(a, "C")["open_commitment"]) == (400, 0)
+    assert (report(a, "D")["actual"], report(a, "D")["open_commitment"]) == (90, 0)
+
+
+def test_cash_flow_adds_up_and_says_what_it_assumes(a):
+    line = setup_budget(a, C="1200")["C"]
+    a.new_org("exchange_rates", base="USD", quote="EUR", rate="0.5", effective_on="2026-01-01", source="Bank")
+    paid = invoice(a, "300", lines=[{"description": "x", "amount": "300", "budget_line_id": line}])
+    pay(a, paid, "100")
+    invoice(a, "80", currency="USD", due_date="2099-05-10",
+            lines=[{"description": "x", "amount": "80", "budget_line_id": line}])
+    order(a, a.supplier, [{"description": "x", "unit": "ea", "quantity": "1", "unit_price": "500",
+                           "budget_line_id": line}], promised_date="2099-03-15")
+    income = invoice(a, "1000", direction="receivable", retention_percent="10")
+    pay(a, income, "400")
+    flow = a.p("GET", "/cash-flow")
+    months = {r["month"][:7]: r for r in flow["months"]}
+    assert (D(months["2026-03"]["paid"]), D(months["2026-03"]["received"])) == (100, 400)
+    assert D(months["2099-05"]["due_out"]) == 40 and D(months["2099-03"]["planned_out"]) == 500
+    total = {k: D(v) for k, v in flow["totals"].items()}
+    assert total == {"received": 400, "paid": 100, "due_in": 500, "due_out": 240, "planned_in": 0, "planned_out": 860}
+    assert total["paid"] + total["due_out"] + total["planned_out"] == 1200  # exactly the forecast cost
+    assert D(flow["position"]) == 300 and D(flow["retention_held"]["receivable"]) == 100
+    assert D(flow["months"][-1]["cumulative"]) == 400 + 500 - 1200 and len(flow["assumptions"]) == 4
+    invoice(a, "5", direction="receivable", currency="JPY")
+    assert a.p("GET", "/cash-flow")["currencies_without_rate"] == ["JPY"]
+    for kind in ("csv", "xlsx", "pdf"):
+        assert a.p("GET", f"/cash-flow/export?format={kind}").content
+
+
+def test_the_working_day_follows_the_organizations_time_zone(a, monkeypatch):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from wanger.services import finance
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 5, 1, 23, 30, tzinfo=dt.UTC).astimezone(tz)
+
+    monkeypatch.setattr(finance.dt, "datetime", Clock)
+    day = {z: finance.today(SimpleNamespace(org=SimpleNamespace(timezone=z))) for z in ("Asia/Tehran", "America/Lima")}
+    assert day == {"Asia/Tehran": dt.date(2026, 5, 2), "America/Lima": dt.date(2026, 5, 1)}

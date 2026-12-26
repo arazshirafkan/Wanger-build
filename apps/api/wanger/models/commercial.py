@@ -393,6 +393,8 @@ class Contract(Base, ProjectRecord):
     start_date: Mapped[dt.date | None] = date()
     end_date: Mapped[dt.date | None] = date()
     retention_percent: Mapped[Decimal] = pct(default=0, hi=100)
+    # When set, an active contract counts as committed cost on this line, like an issued purchase order.
+    budget_line_id: Mapped[uuid.UUID | None] = ref("budget_lines")
     scope: Mapped[str | None] = long()
     status: Mapped[str] = status("draft submitted active completed terminated")
     approved_changes: Mapped[Decimal] = money(default=0, ro=True, lo=None)
@@ -481,12 +483,29 @@ class Invoice(Base, ProjectRecord):
     due_date: Mapped[dt.date | None] = date()
     currency: Mapped[str] = currency(req=True)
     tax_recoverable: Mapped[bool] = flag(False)
+    # Withheld from the net amount until released. Empty means "as agreed in the contract".
+    retention_percent: Mapped[Decimal | None] = pct(hi=100)
     notes: Mapped[str | None] = long()
     status: Mapped[str] = status("draft submitted approved rejected void")
     subtotal: Mapped[Decimal] = money(default=0, ro=True)
     tax_amount: Mapped[Decimal] = money(default=0, ro=True)
     total: Mapped[Decimal] = money(default=0, ro=True)
     paid_amount: Mapped[Decimal] = money(default=0, ro=True)
+    retention_amount: Mapped[Decimal] = money(default=0, ro=True)
+    retention_released: Mapped[Decimal] = money(default=0, ro=True)
+
+
+class RetentionRelease(Base, ProjectRecord):
+    """Permission to pay out money that was withheld on an invoice. It does not pay anything by itself."""
+
+    __tablename__ = "retention_releases"
+    number: Mapped[str] = s(40, ro=True)
+    invoice_id: Mapped[uuid.UUID] = ref("invoices", req=True)
+    amount: Mapped[Decimal] = money(req=True)
+    reason: Mapped[str] = s(300, req=True)
+    status: Mapped[str] = status("draft submitted approved rejected void")
+    decided_at: Mapped[dt.datetime | None] = ts(ro=True)
+    decided_by_id: Mapped[uuid.UUID | None] = ref("users", ro=True)
 
 
 class InvoiceLine(Base, Line):

@@ -52,12 +52,12 @@ export function Sync() {
     <Page className="max-w-4xl">
       <TitleBlock title={t("Sync centre")} cells={[[t("Connection"), q.online ? t("Online") : t("Offline")], [t("Last sync"), q.lastSync ? dateTime(q.lastSync) : "–"]]} actions={<Button kind="primary" busy={q.syncing} onClick={() => void synchronise()}><RefreshCw />{t("Sync now")}</Button>} />
       {problems.length > 0 && <Panel title={t("Needs your decision")} className="mb-4"><ul className="divide-y">{problems.map((o) => <Decision key={o.operation_id} op={o} />)}</ul></Panel>}
-      <Panel title={t("Waiting to be sent")}>
+      {!(problems.length && !pending.length && !q.files.length) && <Panel title={t("Waiting to be sent")}>
         {!pending.length && !q.files.length ? <Empty title={t("Everything is on the server")}>{t("Changes made without a connection appear here until the server confirms them.")}</Empty> : <ul className="divide-y">
           {pending.map((o) => <li key={o.operation_id} className="px-4 py-3"><p className="font-medium"><bdi>{o.label}</bdi></p><p className="text-[13px] text-soft">{t(w.meta.resources[o.resource]?.label ?? words(o.resource))}, {t({ create: "New record", update: "Change", transition: "Status change" }[o.action])}, {dateTime(o.queued_at)}{o.org_id !== w.orgId || o.project_id !== w.projectId ? `, ${t("Another project")}` : ""}</p></li>)}
           {q.files.map((f) => <li key={f.id} className="flex items-center justify-between gap-3 px-4 py-3"><span><bdi className="font-medium">{f.name}</bdi><span className="block text-[13px] text-soft">{fileSize(f.blob.size)}, {dateTime(f.queued_at)}</span>{f.error && <span className="block text-bad">{t(f.error)}</span>}</span>{f.state === "rejected" && <Button size="sm" kind="danger" onClick={() => void discardFile(f.id)}><Trash2 />{t("Remove")}</Button>}</li>)}
         </ul>}
-      </Panel>
+      </Panel>}
       <p className="mt-3 text-[13px] text-soft">{t("Unsent work is stored in this browser only and is not encrypted. Do not clear browser data before it is sent, and sign out on shared devices.")}</p>
     </Page>
   );

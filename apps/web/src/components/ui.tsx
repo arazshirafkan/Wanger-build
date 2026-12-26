@@ -47,13 +47,13 @@ export function Hint({ text, children }: { text: ReactNode; children: ReactNode 
 
 export function Field({ label, error, hint, required, children, className }: {
   label: ReactNode; error?: string; hint?: ReactNode; required?: boolean; className?: string;
-  children: (p: { id: string; "aria-invalid"?: true; "aria-describedby"?: string }) => ReactNode;
+  children: (p: { id: string; "aria-required"?: true; "aria-invalid"?: true; "aria-describedby"?: string }) => ReactNode;
 }) {
   const id = useId();
   return (
     <div className={cn("min-w-0", className)}>
       <label htmlFor={id} className="mb-1 block text-[13px] font-medium">{label}{required && <span className="text-bad" aria-hidden> *</span>}</label>
-      {children({ id, ...(error ? { "aria-invalid": true as const } : {}), ...(error || hint ? { "aria-describedby": `${id}-m` } : {}) })}
+      {children({ id, ...(required ? { "aria-required": true as const } : {}), ...(error ? { "aria-invalid": true as const } : {}), ...(error || hint ? { "aria-describedby": `${id}-m` } : {}) })}
       {(error || hint) && <p id={`${id}-m`} className={cn("mt-1 text-[13px]", error ? "text-bad" : "text-soft")}>{error ?? hint}</p>}
     </div>
   );

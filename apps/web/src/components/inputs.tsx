@@ -9,7 +9,7 @@ import { type FieldMeta, useWorkspace } from "@/lib/session";
 import { isNumeric, utcToZoned, zonedToUtc } from "@/lib/values";
 import { Button, cn, Select, useDebounced } from "./ui";
 
-interface Common { id?: string; "aria-invalid"?: true; "aria-describedby"?: string; "aria-label"?: string }
+interface Common { id?: string; "aria-required"?: true; "aria-invalid"?: true; "aria-describedby"?: string; "aria-label"?: string }
 
 /** Date entry in the organization's calendar. The value is always an ISO date. */
 export function DateInput({ value, onChange, ...rest }: Common & { value: string; onChange: (v: string) => void }) {
@@ -69,18 +69,23 @@ export function DateInput({ value, onChange, ...rest }: Common & { value: string
   );
 }
 
-/** Search-as-you-type choice of a referenced record. Follows the ARIA combobox pattern. */
-export function RefInput({ table, value, onChange, label, filter, options: fixed, ...rest }: Common & {
-  table: string; value: string; onChange: (v: string) => void; label?: string; filter?: Record<string, string>; options?: { value: string; label: string }[];
+type Choices = { value: string; label: string }[];
+/** Search-as-you-type choice of a referenced record. */
+export function RefInput({ table, filter, ...rest }: Omit<React.ComponentProps<typeof Combobox>, "options" | "onSearch" | "loading"> & { table: string; filter?: Record<string, string> }) {
+  const [search, setSearch] = useState("");
+  const remote = useOptions(table, useDebounced(search), filter);
+  return <Combobox {...rest} options={remote.data ?? []} loading={remote.isFetching} onSearch={setSearch} />;
+}
+/** Choice from a list that is filtered while typing. Follows the ARIA combobox pattern. Works outside a workspace. */
+export function Combobox({ value, onChange, label, options: all, onSearch, loading, ...rest }: Common & {
+  value: string; onChange: (v: string) => void; label?: string; options: Choices; onSearch?: (term: string) => void; loading?: boolean;
 }) {
   const { t } = useTranslation();
   const list = useId();
-  const [term, setTerm] = useState<string | null>(null);
+  const [term, change] = useState<string | null>(null);
   const [active, setActive] = useState(0);
-  const search = useDebounced(term ?? "");
-  const remote = useOptions(fixed ? null : table, search, filter);
-  const all = fixed ?? remote.data ?? [];
-  const shown = (fixed && term ? all.filter((o) => o.label.toLowerCase().includes(term.toLowerCase())) : all).slice(0, 60);
+  const setTerm = (v: string | null) => { change(v); onSearch?.(v ?? ""); };
+  const shown = (!onSearch && term ? all.filter((o) => o.label.toLowerCase().includes(term.toLowerCase())) : all).slice(0, 60);
   const [picked, setPicked] = useState<{ value: string; label: string } | null>(null);
   const current = all.find((o) => o.value === value)?.label ?? (picked?.value === value ? picked.label : label) ?? "";
   const open = term !== null;
@@ -105,7 +110,7 @@ export function RefInput({ table, value, onChange, label, filter, options: fixed
             <li key={o.value} id={`${list}-${i}`} role="option" aria-selected={o.value === value} onMouseDown={(e) => { e.preventDefault(); choose(o); }} onMouseEnter={() => setActive(i)}
               className={cn("cursor-pointer px-3 py-2", i === active && "bg-tint", o.value === value && "font-medium")}>{o.label}</li>
           ))}
-          {!shown.length && <li className="px-3 py-2 text-soft">{remote.isFetching ? t("Loading") : t("Nothing matches")}</li>}
+          {!shown.length && <li className="px-3 py-2 text-soft">{loading ? t("Loading") : t("Nothing matches")}</li>}
         </ul>
       )}
     </span>
@@ -118,7 +123,8 @@ export function Input({ field, value, onChange, refLabel, options, ...rest }: Co
   const { t } = useTranslation();
   const w = useWorkspace();
   const text = value ?? "";
-  if (options || field.kind === "ref") return <RefInput {...rest} table={field.ref!} value={text} onChange={onChange} label={refLabel} options={options} />;
+  if (options) return <Combobox {...rest} value={text} onChange={onChange} label={refLabel} options={options} />;
+  if (field.kind === "ref") return <RefInput {...rest} table={field.ref!} value={text} onChange={onChange} label={refLabel} />;
   switch (field.kind) {
     case "boolean": return <input {...rest} type="checkbox" className="size-5 accent-blue" checked={!!value} onChange={(e) => onChange(e.target.checked)} />;
     case "longtext": return <textarea {...rest} className="field min-h-24" value={text} onChange={(e) => onChange(e.target.value)} />;

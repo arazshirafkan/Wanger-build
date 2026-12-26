@@ -65,7 +65,8 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
   const canCreate = resource.operations.includes("create") && w.can(resource.write);
   const rows = list.data?.items ?? [], refs = list.data?.refs ?? {};
   const status = resource.fields.find((f) => f.name === "status");
-  const open = (id: string) => void go(resource.name === "projects" || resource.name === "estimates" ? recordUrl(w.orgUrl, w.projectId, resource.name, id) : `${url}/${id}?${params}`);
+  const kept = new URLSearchParams([...params].filter(([k]) => k !== "new")).toString(); // a shared link must not open an empty form
+  const open = (id: string) => void go(resource.name === "projects" || resource.name === "estimates" ? recordUrl(w.orgUrl, w.projectId, resource.name, id) : `${url}/${id}?${kept}`);
   const chosen = rows.filter((r) => selected.has(r.id));
   // Bulk steps: only those open from every selected status, permitted, and needing no extra input.
   const steps = chosen.length ? Object.entries(resource.transitions).filter(([, s]) => w.can(s.permission) && !Object.values(s.fields).some(Boolean) && chosen.every((r) => s.from.includes(r.status))) : [];
@@ -155,8 +156,8 @@ export function Register({ resource, recordId, header, base = {}, basePath }: { 
         <RecordForm resource={resource} preset={{ ...base, ...Object.fromEntries(Object.entries(filters).filter(([k]) => k !== "status" && resource.fields.find((f) => f.name === k)?.kind === "ref")) }}
           onCancel={() => { setAdding(false); update({}); }} onDone={(r) => { setAdding(false); if (!r.queued) open(r.id); else update({}); }} />
       </Dialog>
-      <Drawer open={!!recordId} onClose={() => void go(`${url}?${params}`)} title={t(resource.label)}>
-        {recordId && <RecordView key={recordId} resource={resource} id={recordId} onClose={() => void go(`${url}?${params}`)} />}
+      <Drawer open={!!recordId} onClose={() => void go(`${url}?${kept}`)} title={t(resource.label)}>
+        {recordId && <RecordView key={recordId} resource={resource} id={recordId} onClose={() => void go(`${url}?${kept}`)} />}
       </Drawer>
       <Confirm open={!!bulk} title={t("Change {{n}} records?", { n: chosen.length })} body={bulk ? t("Step: {{step}}. Each record is checked and recorded on its own.", { step: t(words(bulk)) }) : ""} action={bulk ? t(words(bulk)) : ""} onClose={() => setBulk(null)} onConfirm={() => void runBulk(bulk!)} />
     </Sheet>

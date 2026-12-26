@@ -122,13 +122,18 @@ def create_app() -> FastAPI:
 
     @app.get(f"{PREFIX}/ready", tags=["System"])
     def ready():
-        """Ready only when the database answers."""
+        """Ready only when the database answers and its role cannot step around tenant isolation."""
         try:
             with get_engine().connect() as c:
                 revision = c.execute(text("select version_num from alembic_version")).scalar()
+                unsafe = c.execute(text("select rolsuper or rolbypassrls from pg_roles "
+                                        "where rolname = current_user")).scalar()
         except Exception:
             log.exception("not ready")
             return _error(503, "not_ready", "The database is not available")
+        if unsafe:
+            log.error("the database role is a superuser or bypasses row-level security; use an ordinary role")
+            return _error(503, "unsafe_database_role", "The database role can bypass tenant isolation")
         return {"status": "ready", "schema": revision}
 
     # Specific project routes come first so a register's /{record_id} cannot shadow them.

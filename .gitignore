@@ -232,3 +232,9 @@ playwright-report/
 test-results/
 coverage/
 !.env.example
+
+# Browser tests
+.e2e-files/
+apps/web/e2e/.sample.json
+apps/web/test-results/
+apps/web/playwright-report/

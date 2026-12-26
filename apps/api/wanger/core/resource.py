@@ -725,6 +725,14 @@ def _approvers(ctx: Ctx, area: str) -> list[uuid.UUID]:
 # --- description for clients ---------------------------------------------------------------------------------
 
 
+LINE_ORDER = ("purchase_order_line_id", "rfq_line_id", "supplier_id", "description", "unit", "quantity")
+
+
+def reading_order(column: Any) -> int:
+    """Shared columns come from a mixin and would otherwise trail the specific ones: say what, then how much."""
+    return LINE_ORDER.index(column.name) if column.name in LINE_ORDER else len(LINE_ORDER)
+
+
 def describe(res: Resource) -> dict[str, Any]:
     def fields(columns: dict[str, Any]) -> list[dict[str, Any]]:
         out = []
@@ -747,7 +755,8 @@ def describe(res: Resource) -> dict[str, Any]:
         "name": res.name, "label": res.label, "area": res.area, "scope": "project" if res.project_scoped else "org",
         "title": res.title, "operations": res.operations, "offline": res.offline, "write": f"{res.area}.{res.write}",
         "editable_states": res.editable, "fields": fields(res.columns),
-        "lines": {k: fields({c.name: c for c in m.__table__.columns if c.name not in (res.line_fk[k], "position")})
+        "lines": {k: fields({c.name: c for c in sorted(m.__table__.columns, key=reading_order)
+                             if c.name not in (res.line_fk[k], "position")})
                   for k, m in res.lines.items()},
         "transitions": {n: {"to": t.to, "from": t.sources, "permission": f"{res.area}.{t.action}",
                             "fields": t.fields, "tone": t.tone} for n, t in res.transitions.items()},

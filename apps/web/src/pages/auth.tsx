@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { RefInput } from "@/components/inputs";
+import { Combobox } from "@/components/inputs";
 import { Button, buttonClass, cn, errorText, Field, Loading, Notice, Select, toast } from "@/components/ui";
 import { ApiError, post, type Rec } from "@/lib/api";
 import { client, type Me, signOut, useMe } from "@/lib/session";
@@ -106,7 +106,7 @@ export function Onboarding() {
       <Field label={t("Organization name")} required className="sm:col-span-2">{(p) => <input {...p} required maxLength={160} autoComplete="organization" className="field" value={v.name} onChange={set("name")} />}</Field>
       <Field label={t("Country")} hint={t("Used as information only. It never sets taxes or rules.")}>{(p) => <Select {...p} value={v.country} onChange={set("country")} empty="" options={countries} />}</Field>
       <Field label={t("Main currency")} required>{(p) => <Select {...p} required value={v.currency} onChange={set("currency")} empty={t("Choose a currency")} options={CURRENCIES.map(currency)} />}</Field>
-      <Field label={t("Time zone")} required>{(p) => <RefInput {...p} table="" options={zones} label={v.timezone} value={v.timezone} onChange={(x) => setV({ ...v, timezone: x })} />}</Field>
+      <Field label={t("Time zone")} required>{(p) => <Combobox {...p} options={zones} label={v.timezone} value={v.timezone} onChange={(x) => setV({ ...v, timezone: x })} />}</Field>
       <Field label={t("Units offered first")}>{(p) => <Select {...p} value={v.measurement_system} onChange={set("measurement_system")} options={[{ value: "metric", label: t("Metric") }, { value: "imperial", label: t("Imperial") }]} />}</Field>
       <Field label={t("Calendar")}>{(p) => <Select {...p} value={v.calendar} onChange={set("calendar")} options={[["gregory", "Gregorian"], ["persian", "Persian (Solar Hijri)"], ["islamic-umalqura", "Islamic (Umm al-Qura)"], ["buddhist", "Buddhist"]].map(([value, label]) => ({ value: value!, label: t(label!) }))} />}</Field>
       {run.error && <Notice tone="bad" className="sm:col-span-2">{errorText(run.error, t)}</Notice>}

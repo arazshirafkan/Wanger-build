@@ -64,7 +64,7 @@ export function Actions({ resource, detail }: { resource: ResourceMeta; detail: 
       })}
       <Dialog open={!!current} onClose={() => setStep(null)} title={step ? `${t(words(step))}: ${titleOf(resource, detail.record, detail.refs)}` : ""}
         description={current ? t("The status changes to {{status}}. This is recorded in the activity history.", { status: t(words(current.to)) }) : undefined}
-        footer={<><Button onClick={() => setStep(null)}>{t("Cancel")}</Button><Button kind="primary" busy={run.isPending} disabled={fields.some(([n, need]) => need && !data[n])} onClick={() => run.mutate(step!)}>{step && t(words(step))}</Button></>}>
+        footer={<><Button onClick={() => setStep(null)}>{t("Go back")}</Button><Button kind="primary" busy={run.isPending} disabled={fields.some(([n, need]) => need && !data[n])} onClick={() => run.mutate(step!)}>{step && t(words(step))}</Button></>}>
         {(fields.length > 0 || run.error) && (
           <div className="space-y-4">
             {fields.map(([n, need]) => {

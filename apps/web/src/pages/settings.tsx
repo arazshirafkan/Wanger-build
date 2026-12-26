@@ -3,7 +3,7 @@ import { Copy, KeyRound, Trash2, UserPlus, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { DateInput, RefInput } from "@/components/inputs";
+import { DateInput, Combobox } from "@/components/inputs";
 import { RecordView } from "@/components/record";
 import { Button, Confirm, Dialog, errorText, Failed, Field, IconButton, Loading, Notice, Panel, Select, Status, Tabs, TitleBlock, toast } from "@/components/ui";
 import { api, BASE, del, get, patch, post, put, type Rec } from "@/lib/api";
@@ -51,7 +51,7 @@ export function OrgSettings() {
       <form onSubmit={(e) => void submit(e)}><fieldset disabled={!can} className="space-y-4">
         {!can && <Notice>{t("Only people with the settings permission can change these.")}</Notice>}
         <Panel title={t("Organization")}><div className="grid gap-4 p-4 sm:grid-cols-2">{text("name", "Name")}{pick("country", "Country", countries, "Used as information only. It never sets taxes or rules.")}{text("region", "Region")}
-          <Field label={t("Time zone")}>{(p) => <RefInput {...p} table="" options={zones} value={v.timezone ?? ""} label={v.timezone} onChange={(x) => setV({ ...v, timezone: x })} />}</Field></div></Panel>
+          <Field label={t("Time zone")}>{(p) => <Combobox {...p} options={zones} value={v.timezone ?? ""} label={v.timezone} onChange={(x) => setV({ ...v, timezone: x })} />}</Field></div></Panel>
         <Panel title={t("Money and units")}><div className="grid gap-4 p-4 sm:grid-cols-2">{pick("currency", "Main currency", w.meta.currencies.map((c) => currency(c.code)), "New projects start with this currency. Existing amounts are not converted.")}{pick("measurement_system", "Units offered first", [{ value: "metric", label: "Metric" }, { value: "imperial", label: "Imperial" }])}{pick("rounding", "Rounding of money", [{ value: "half_up", label: "Half up" }, { value: "half_even", label: "Half to even" }])}{text("quantity_decimals", "Decimals shown for quantities", undefined, "numeric")}</div></Panel>
         <Panel title={t("Dates and working time")}><div className="grid gap-4 p-4 sm:grid-cols-2">{pick("calendar", "Calendar", CALENDARS)}{pick("date_format", "Date format", [{ value: "short", label: "Short" }, { value: "medium", label: "Medium" }, { value: "long", label: "Long" }, { value: "iso", label: "ISO 8601" }])}{text("number_locale", "Number format locale", "For example en-GB, de-DE or fa-IR. Empty follows the language.")}{text("hours_per_day", "Working hours per day", undefined, "numeric")}
           <fieldset className="sm:col-span-2"><legend className="mb-1 text-[13px] font-medium">{t("Weekend days")}</legend><div className="flex flex-wrap gap-x-5 gap-y-2">{[0, 1, 2, 3, 4, 5, 6].map((n) => <label key={n} className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-blue" checked={v.weekend_days.includes(n)} onChange={(e) => setV({ ...v, weekend_days: e.target.checked ? [...v.weekend_days, n].sort() : v.weekend_days.filter((x: number) => x !== n) })} />{weekday(n)}</label>)}</div><p className="mt-1 text-[13px] text-soft">{t("Schedules skip these days and the holidays you register.")}</p></fieldset></div></Panel>

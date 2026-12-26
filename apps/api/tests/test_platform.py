@@ -517,3 +517,32 @@ def test_health_and_security_headers(world):
     assert world.owner.call("GET", "/ready")["schema"] == "0002"
     h = world.owner.http.get("/api/v1/health").headers
     assert h["x-content-type-options"] == "nosniff" and h["x-request-id"]
+
+
+def test_not_ready_with_a_role_that_bypasses_tenant_isolation(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from wanger import main
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar(self):
+            return self.value
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def execute(self, statement):
+            return Result(True if "rolsuper" in str(statement) else "0002")
+
+    with TestClient(main.create_app()) as c:
+        assert c.get("/api/v1/ready").json()["status"] == "ready"
+        monkeypatch.setattr(main, "get_engine", lambda: type("E", (), {"connect": lambda self: Connection()})())
+        r = c.get("/api/v1/ready")
+        assert r.status_code == 503 and r.json()["error"]["code"] == "unsafe_database_role"

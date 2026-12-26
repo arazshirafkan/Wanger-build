@@ -11,7 +11,7 @@ import { words } from "@/lib/i18n";
 import { enqueue } from "@/lib/offline";
 import { type FieldMeta, type ResourceMeta, useWorkspace } from "@/lib/session";
 import { schemaFor, toDecimal, toPayload } from "@/lib/values";
-import { Input, RefInput } from "./inputs";
+import { Input, Combobox } from "./inputs";
 import { Button, cn, Confirm, errorText, Field, Notice, toast, useDebounced } from "./ui";
 
 export interface FormResult { id: string; queued: boolean }
@@ -215,7 +215,7 @@ function Formula({ form }: { form: any }) {
       <p className="mb-3 text-soft">{t("Optional. The formula replaces the entered quantity, and measurements replace both. The working is stored with the item.")}</p>
       {!!templates.data?.items.length && (
         <Field label={t("Use a calculation template")} className="mb-3 max-w-sm">{(p) => (
-          <RefInput {...p} table="calculation_templates" value={template} options={templates.data!.items.map((x: Rec) => ({ value: x.id, label: x.name }))} onChange={(id) => {
+          <Combobox {...p} value={template} options={templates.data!.items.map((x: Rec) => ({ value: x.id, label: x.name }))} onChange={(id) => {
             setTemplate(id);
             const x = templates.data!.items.find((i: Rec) => i.id === id);
             if (x) { form.setValue("formula", x.formula, { shouldDirty: true }); form.setValue("unit", x.unit, { shouldDirty: true }); }

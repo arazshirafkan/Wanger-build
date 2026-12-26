@@ -8,18 +8,20 @@ const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.mi
 const keys = new Set<string>(JSON.parse(readFileSync("src/locales/keys.json", "utf8")));
 const PUBLIC = ["/", "/features", "/pricing", "/help", "/login", "/register", "/forgot-password", "/nowhere"];
 const ORG = ["", "/my-work", "/notifications", "/supplier-performance", "/settings", "/members", "/integrations", "/audit", "/help"];
-const PROJECT = ["", "/insights", "/impact", "/analytics", "/assistant", "/schedule", "/wbs", "/cost", "/site", "/sync", "/settings", "/history"];
+const PROJECT = ["", "/insights", "/impact", "/analytics", "/assistant", "/schedule", "/wbs", "/cost", "/cash-flow", "/site", "/sync", "/settings", "/history"];
 
 /** Opens a page and reports everything a visitor should never meet. */
 async function inspect(page: Page, path: string, language: string): Promise<string[]> {
   const found: string[] = [];
   const onError = (e: Error) => found.push(`crash: ${e.message}`), onLog = (m: { type(): string; text(): string }) => { if (m.type() === "error" && !/status of 40[134]/.test(m.text())) found.push(`console: ${m.text()}`); };
+  const done = () => { page.off("pageerror", onError); page.off("console", onLog); return [...new Set(found)].map((f) => `${path} ${f}`); };
   page.on("pageerror", onError); page.on("console", onLog);
   await page.goto(path);
   await expect(page.locator("h1").first()).toBeVisible();
   await page.waitForLoadState("networkidle");
   if (await page.locator("[aria-busy=true]").count()) found.push("still loading");
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) found.push("wider than the screen");
+  if (test.info().project.name === "tablet") return done(); // same markup and colours as the other two sizes; only the layout differs
   if (await page.evaluate(() => typeof (window as any).axe === "undefined")) await page.evaluate(axe);
   const issues = await page.evaluate(async () => (await (window as any).axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa"] })).violations.map((v: any) => `${v.id}: ${v.nodes[0].html.slice(0, 160)} ${v.nodes[0].any[0]?.message ?? ""}`));
   found.push(...issues);
@@ -27,8 +29,7 @@ async function inspect(page: Page, path: string, language: string): Promise<stri
     const text: string[] = await page.evaluate(() => { const out: string[] = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) { const p = w.currentNode.parentElement!; if (!p.closest("script,style,bdi,[dir=auto],[dir=ltr]")) out.push(w.currentNode.textContent!.trim()); } return out; });
     found.push(...text.filter((x) => keys.has(x) && /[a-z]{3}/i.test(x) && !["API", "Tab", "Esc"].includes(x)).map((x) => `not translated: ${x}`));
   }
-  page.off("pageerror", onError); page.off("console", onLog);
-  return [...new Set(found)].map((f) => `${path} ${f}`);
+  return done();
 }
 
 for (const language of ["en", "fa"]) {

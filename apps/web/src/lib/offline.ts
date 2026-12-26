@@ -32,8 +32,8 @@ export const database = () => (opening ??= openDB<Schema>("wanger-build", 1, {
   },
 }));
 
-export interface QueueState { ops: QueuedOp[]; files: QueuedFile[]; syncing: boolean; online: boolean; lastSync: string | null }
-let state: QueueState = { ops: [], files: [], syncing: false, online: navigator.onLine, lastSync: null };
+export interface QueueState { ops: QueuedOp[]; files: QueuedFile[]; syncing: boolean; online: boolean; ready: boolean; lastSync: string | null }
+let state: QueueState = { ops: [], files: [], syncing: false, online: navigator.onLine, ready: false, lastSync: null };
 const subscribers = new Set<() => void>();
 const applied = new Set<(op: QueuedOp) => void>();
 let user: string | null = null;
@@ -42,7 +42,7 @@ function set(next: Partial<QueueState>) { state = { ...state, ...next }; subscri
 async function reload() {
   const d = await database();
   const mine = <T extends { user_id: string }>(rows: T[]) => rows.filter((r) => r.user_id === user);
-  set({ ops: mine(await d.getAll("ops")), files: mine(await d.getAll("files")) });
+  set({ ops: mine(await d.getAll("ops")), files: mine(await d.getAll("files")), ready: true });
 }
 export const queueState = () => state;
 export function useQueue(): QueueState {
@@ -96,6 +96,11 @@ export async function applyMine(op: QueuedOp) {
   await reload();
   void synchronise();
 }
+export async function retryFile(f: QueuedFile) {
+  await (await database()).put("files", { ...f, state: "pending", error: undefined });
+  await reload();
+  void synchronise();
+}
 export async function discardFile(id: string) { await (await database()).delete("files", id); await reload(); }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -126,15 +131,18 @@ async function drain(): Promise<void> {
         transition: op.transition ?? null, base_version: op.base_version, queued_at: op.queued_at,
       };
       const { results: [r] } = await api("POST", `/orgs/${op.org_id}/projects/${op.project_id}/sync`, { operations: [body] })
-        .catch((e) => { // Losing access to the project is final; anything else is retried.
-          if (e instanceof ApiError && [403, 404, 422].includes(e.status)) return { results: [{ outcome: "rejected", error: { message: e.message } }] };
+        .catch((e) => { // Losing access to the project needs a person. A missing second factor or a server problem does not.
+          if (e instanceof ApiError && e.code !== "mfa_required" && [403, 404, 422].includes(e.status)) return { results: [{ outcome: "rejected", error: { message: e.message } }] };
           throw e;
         });
       if (r.outcome === "applied") {
-        await d.delete("ops", op.seq!);
+        // One transaction: if the page closes here, either both happen or the operation is sent again and recognised.
+        const tx = d.transaction("ops", "readwrite");
+        void tx.store.delete(op.seq!);
         for (const later of state.ops) {
-          if (later.entity_id === op.entity_id && later.seq! > op.seq!) await d.put("ops", { ...later, base_version: r.record.version });
+          if (later.entity_id === op.entity_id && later.seq! > op.seq!) void tx.store.put({ ...later, base_version: r.record.version });
         }
+        await tx.done;
         applied.forEach((fn) => fn(op));
       } else {
         await d.put("ops", { ...op, state: r.outcome, error: r.error?.message, server: r.record ?? null });
@@ -151,7 +159,7 @@ async function drain(): Promise<void> {
         await api("POST", `/orgs/${f.org_id}/projects/${f.project_id}/attachments`, form);
         await d.delete("files", f.id);
       } catch (e) {
-        if (!(e instanceof ApiError) || e.status === 401 || e.status === 429 || e.status >= 500) throw e;
+        if (!(e instanceof ApiError) || e.status === 401 || e.code === "mfa_required" || e.status === 429 || e.status >= 500) throw e;
         await d.put("files", { ...f, state: "rejected", error: e.message });
       }
       await reload();

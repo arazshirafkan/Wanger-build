@@ -68,6 +68,7 @@ test("a project runs from sign-up to reporting", async ({ page, browser }) => {
     await page.locator("input[type=file]").setInputFiles({ name: "plan.csv", mimeType: "text/csv", buffer: Buffer.from("code,name,duration_days,predecessors\nA30,Walls,2,A99\n") });
     await expect(page.getByText("'A99' is not an activity")).toBeVisible();
     await page.locator("input[type=file]").setInputFiles({ name: "plan.csv", mimeType: "text/csv", buffer: Buffer.from("code,name,duration_days,predecessors\nA30,Walls,2,A20 SS+1\n") });
+    await page.getByRole("dialog").getByRole("button", { name: "Import", exact: true }).click();
     await expect(page.getByText("1 activities imported")).toBeVisible();
   });
 

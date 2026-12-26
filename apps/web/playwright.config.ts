@@ -13,6 +13,7 @@ export default defineConfig({
   globalSetup: "./e2e/setup.ts",
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 850 } } },
+    { name: "tablet", use: { ...devices["Desktop Chrome"], viewport: { width: 820, height: 1180 }, hasTouch: true }, testMatch: /pages\.spec/ },
     { name: "phone", use: { ...devices["Pixel 7"] }, testMatch: /(pages|offline)\.spec/ },
   ],
   webServer: process.env.E2E_URL ? undefined : [

@@ -202,6 +202,19 @@ def seed(url: str, email: str, password: str) -> dict:
                currency="EUR", schedule_impact_days=5, activity_id=acts["A110"]["id"],
                lines=[{"description": "Extra services", "budget_line_id": lines["Services"], "amount": "24500"}])
     c.act("change_orders", co, "submit")
+
+    main = c.new("contracts", title="Main contract (sample)", kind="main", value="1450000", currency="EUR",
+                 retention_percent="5", end_date=day(170))
+    c.act("contracts", main, "submit", "activate")
+    bill = c.new("invoices", direction="receivable", supplier_id=sup[names[2]]["id"], contract_id=main["id"],
+                 invoice_date=day(48), due_date=day(78), currency="EUR",
+                 lines=[{"description": "Valuation 1 (sample)", "amount": "96000", "tax_percent": "20"}])
+    c.act("invoices", bill, "submit", "approve")
+    c.new("retention_releases", invoice_id=bill["id"], amount="2400", reason="Half at practical completion (sample)")
+    sent = c.new("transmittals", subject="Foundation drawings (sample)", recipient="Granite Concrete (sample)",
+                 purpose="construction", items=[{"document_id": drawing["id"]}])
+    c.act("transmittals", sent, "send")
+    c.new("model_issues", title="Duct crosses beam B14 (sample)", kind="clash", priority="high", due_date=day(66))
     return {"email": email, "site_email": site.email, "org": c.org, "project": c.project, "client": c, "rfq": rfq["id"],
             "steel": steel["id"], "estimate": est["id"], "activities": {k: v["id"] for k, v in acts.items()}}
 

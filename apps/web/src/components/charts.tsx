@@ -1,13 +1,13 @@
 /** Bar charts on one axis with a table behind every one of them. Colours: 1 plan, 2 commitment, 3 spent (fixed order). */
 import { BarChart } from "echarts/charts";
-import { AriaComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
+import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import { init, use as register } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Panel, Scroll } from "./ui";
 
-register([BarChart, GridComponent, LegendComponent, TooltipComponent, AriaComponent, CanvasRenderer]);
+register([BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 export const SERIES = ["#1f5f99", "#c26a12", "#7a5aa8"];
 
 export default function Bars({ title, labels, series, format, horizontal, note }: {
@@ -25,7 +25,7 @@ export default function Bars({ title, labels, series, format, horizontal, note }
     const category = { type: "category" as const, data: labels, inverse: horizontal || rtl, position: horizontal && rtl ? "right" as const : undefined, axisTick: { show: false }, axisLine: { lineStyle: { color: "#9ba09f" } }, axisLabel: { color: "#1b1d1f", fontFamily: font, width: horizontal ? 130 : undefined, overflow: "truncate" as const } };
     const value = { type: "value" as const, inverse: horizontal && rtl, position: !horizontal && rtl ? "right" as const : undefined, splitNumber: 4, axisLabel: { color: "#565b5f", fontFamily: font, formatter: (v: number) => format(v, true) }, splitLine: { lineStyle: { color: "#e4e5e2" } } };
     chart.setOption({
-      animationDuration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400, aria: { enabled: true },
+      animationDuration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400,
       textStyle: { fontFamily: font }, color: SERIES,
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v: any) => format(v), textStyle: { color: "#1b1d1f" }, extraCssText: rtl ? "direction:rtl;text-align:right" : "" },
       legend: series.length > 1 ? { top: 0, [rtl ? "right" : "left"]: 0, itemWidth: 12, itemHeight: 12, textStyle: { color: "#1b1d1f" } } : undefined,

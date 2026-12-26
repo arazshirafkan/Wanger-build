@@ -84,3 +84,12 @@ describe("offline queue", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+it("does not give up on work while the organization waits for two-step verification", async () => {
+  const real = fetch; let locked = true;
+  vi.stubGlobal("fetch", async (u: string, i: any) => (locked ? Response.json({ error: { code: "mfa_required", message: "x" } }, { status: 403 }) : real(u, i)));
+  await add("a"); await settle();
+  expect(queueState().ops.map((o) => o.state)).toEqual(["pending"]);
+  locked = false; await settle();
+  expect(queueState().ops).toHaveLength(0);
+});

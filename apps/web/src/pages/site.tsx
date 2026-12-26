@@ -8,7 +8,7 @@ import { Button, Dialog, Empty, Loading, Notice, Panel, Status, TitleBlock, Scro
 import { get, type Page as List, type Rec } from "@/lib/api";
 import { date, dateTime, fileSize, number, percent, today } from "@/lib/format";
 import { words } from "@/lib/i18n";
-import { applyMine, discard, discardFile, type QueuedOp, synchronise, useQueue } from "@/lib/offline";
+import { applyMine, discard, discardFile, retryFile, type QueuedOp, synchronise, useQueue } from "@/lib/offline";
 import { useWorkspace } from "@/lib/session";
 import { Page } from "./shell";
 
@@ -53,9 +53,9 @@ export function Sync() {
       <TitleBlock title={t("Sync centre")} cells={[[t("Connection"), q.online ? t("Online") : t("Offline")], [t("Last sync"), q.lastSync ? dateTime(q.lastSync) : "–"]]} actions={<Button kind="primary" busy={q.syncing} onClick={() => void synchronise()}><RefreshCw />{t("Sync now")}</Button>} />
       {problems.length > 0 && <Panel title={t("Needs your decision")} className="mb-4"><ul className="divide-y">{problems.map((o) => <Decision key={o.operation_id} op={o} />)}</ul></Panel>}
       {!(problems.length && !pending.length && !q.files.length) && <Panel title={t("Waiting to be sent")}>
-        {!pending.length && !q.files.length ? <Empty title={t("Everything is on the server")}>{t("Changes made without a connection appear here until the server confirms them.")}</Empty> : <ul className="divide-y">
+        {!q.ready ? <Loading rows={2} /> : !pending.length && !q.files.length ? <Empty title={t("Everything is on the server")}>{t("Changes made without a connection appear here until the server confirms them.")}</Empty> : <ul className="divide-y">
           {pending.map((o) => <li key={o.operation_id} className="px-4 py-3"><p className="font-medium"><bdi>{o.label}</bdi></p><p className="text-[13px] text-soft">{t(w.meta.resources[o.resource]?.label ?? words(o.resource))}, {t({ create: "New record", update: "Change", transition: "Status change" }[o.action])}, {dateTime(o.queued_at)}{o.org_id !== w.orgId || o.project_id !== w.projectId ? `, ${t("Another project")}` : ""}</p></li>)}
-          {q.files.map((f) => <li key={f.id} className="flex items-center justify-between gap-3 px-4 py-3"><span><bdi className="font-medium">{f.name}</bdi><span className="block text-[13px] text-soft">{fileSize(f.blob.size)}, {dateTime(f.queued_at)}</span>{f.error && <span className="block text-bad">{t(f.error)}</span>}</span>{f.state === "rejected" && <Button size="sm" kind="danger" onClick={() => void discardFile(f.id)}><Trash2 />{t("Remove")}</Button>}</li>)}
+          {q.files.map((f) => <li key={f.id} className="flex items-center justify-between gap-3 px-4 py-3"><span><bdi className="font-medium">{f.name}</bdi><span className="block text-[13px] text-soft">{fileSize(f.blob.size)}, {dateTime(f.queued_at)}</span>{f.error && <span className="block text-bad">{t(f.error)}</span>}</span>{f.state === "rejected" && <span className="flex gap-2"><Button size="sm" onClick={() => void retryFile(f)}>{t("Try again")}</Button><Button size="sm" kind="danger" onClick={() => void discardFile(f.id)}><Trash2 />{t("Remove")}</Button></span>}</li>)}
         </ul>}
       </Panel>}
       <p className="mt-3 text-[13px] text-soft">{t("Unsent work is stored in this browser only and is not encrypted. Do not clear browser data before it is sent, and sign out on shared devices.")}</p>

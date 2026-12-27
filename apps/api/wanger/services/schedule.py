@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any, cast
 
-from sqlalchemy import bindparam, func, literal, select, update
+from sqlalchemy import Table, bindparam, func, literal, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -21,7 +21,7 @@ def load(ctx: Ctx) -> tuple[list[Activity], list[ActivityDependency]]:
     Building mapped objects took a third of the time of every schedule request with 10,000 activities.
     """
     ctx.db.flush()  # plain rows show the database, so what this request changed has to be there
-    a, d = Activity.__table__, ActivityDependency.__table__
+    a, d = cast(Table, Activity.__table__), cast(Table, ActivityDependency.__table__)
     acts = ctx.db.execute(select(a, literal(a.name).label("__tablename__")).where(
         a.c.project_id == ctx.project_id, a.c.deleted_at.is_(None)).order_by(a.c.code))
     deps = ctx.db.execute(select(d.c.id, d.c.predecessor_id, d.c.successor_id, d.c.kind, d.c.lag_days).where(

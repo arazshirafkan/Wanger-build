@@ -137,8 +137,11 @@ def _cycle(acts: dict[Any, Act], succs: dict[Any, list[Dep]], stuck: set[Any]) -
 
 def compute(activities: Iterable[Act], dependencies: Iterable[Dep], calendar: Calendar, project_start: dt.date,
             data_date: dt.date | None = None) -> Result:
-    acts = {a.id: a for a in activities}
-    deps = [d for d in dependencies if d.pred in acts and d.succ in acts]
+    # Positions instead of ids inside the calculation: hashing an int is much cheaper than hashing a UUID.
+    given = list(activities)
+    at = {a.id: n for n, a in enumerate(given)}
+    acts = dict(enumerate(given))
+    deps = [Dep(at[d.pred], at[d.succ], d.kind, d.lag) for d in dependencies if d.pred in at and d.succ in at]
     if not acts:
         return Result({}, [], None, 0)
     preds: dict[Any, list[Dep]] = defaultdict(list)
@@ -170,8 +173,7 @@ def compute(activities: Iterable[Act], dependencies: Iterable[Dep], calendar: Ca
             earliest = max(earliest, calendar.start_offset(a.not_before))
         for d in preds[i]:
             p = rows[d.pred]
-            bound = {"FS": p.finish + d.lag, "SS": p.start + d.lag,
-                     "FF": p.finish + d.lag - left, "SF": p.start + d.lag - left}[d.kind]
+            bound = (p.finish if d.kind in ("FS", "FF") else p.start) + d.lag - (left if d.kind in ("FF", "SF") else 0)
             if bound > earliest or (bound == earliest and driver is None):
                 earliest, driver = bound, d.pred
         start = calendar.start_offset(a.actual_start) if a.actual_start else earliest
@@ -188,10 +190,9 @@ def compute(activities: Iterable[Act], dependencies: Iterable[Dep], calendar: Ca
         open_successors = [d for d in succs[i] if not rows[d.succ].done]
         for d in open_successors:
             n = rows[d.succ]
-            latest = min(latest, {"FS": n.late_start - d.lag, "SS": n.late_start - d.lag + span,
-                                  "FF": n.late_finish - d.lag, "SF": n.late_finish - d.lag + span}[d.kind])
-            free = min(free, {"FS": n.start - d.lag - r.finish, "SS": n.start - d.lag - r.start,
-                              "FF": n.finish - d.lag - r.finish, "SF": n.finish - d.lag - r.start}[d.kind])
+            to_start, from_start = d.kind in ("FS", "SS"), d.kind in ("SS", "SF")
+            latest = min(latest, (n.late_start if to_start else n.late_finish) - d.lag + (span if from_start else 0))
+            free = min(free, (n.start if to_start else n.finish) - d.lag - (r.start if from_start else r.finish))
         if a.deadline:
             limit = calendar.finish_offset(a.deadline)
             latest = min(latest, limit)
@@ -220,4 +221,6 @@ def compute(activities: Iterable[Act], dependencies: Iterable[Dep], calendar: Ca
         r.early_finish = a.actual_finish or calendar.date(r.start + shift if point else r.finish - 1)
         r.late_start_date = calendar.date(r.late_start + shift)
         r.late_finish_date = calendar.date(r.late_finish + shift if point else r.late_finish - 1)
-    return Result(rows, order, max(r.early_finish for r in rows.values()), end, warnings)
+    for r in rows.values():
+        r.driver = None if r.driver is None else given[r.driver].id
+    return Result({a.id: rows[n] for n, a in acts.items()}, [given[n].id for n in order], max(r.early_finish for r in rows.values()), end, warnings)

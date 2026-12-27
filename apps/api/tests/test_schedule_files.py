@@ -68,3 +68,14 @@ def test_loops_existing_codes_and_rights():
     upload(pm, "code,name\nA,a")
     assert "already exists" in upload(pm, "code,name\nA,a", 422)["error"]["details"]["rows"][0]["message"]
     upload(w.join("viewer"), "code,name\nC,c", 403)
+
+
+def test_a_long_file_is_imported_completely_or_not_at_all(monkeypatch):
+    """Rows after the 5,000th used to be dropped while the import reported success."""
+    w = World()
+    text = "code,name,duration_days\n" + "\n".join(f"L{n},Row {n},1" for n in range(5200))
+    assert upload(w.owner, text)["imported"] == 5200
+    assert w.owner.p("GET", "/activities?page_size=1")["total"] == 5200
+    monkeypatch.setattr("wanger.services.exports.MAX_ROWS", 3)
+    refused = upload(World().owner, "code,name,duration_days\n" + "\n".join(f"X{n},Row,1" for n in range(4)), expect=422)
+    assert refused["error"]["code"] == "too_many_rows"

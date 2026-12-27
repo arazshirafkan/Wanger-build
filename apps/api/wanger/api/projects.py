@@ -14,7 +14,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, insert, or_, select
 
 from .. import models as m
 from ..core.context import Ctx
@@ -352,6 +352,8 @@ def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()], previe
     fields = ("code", "name", "duration_days", "is_milestone", "not_before", "deadline", "actual_start", "actual_finish",
               "remaining_days", "notes")
     today = finance.today(ctx)
+    new_acts: list[dict[str, Any]] = []
+    new_links: list[dict[str, Any]] = []
     for r in rows:
         data = acts.model_validate({k: r[k] for k in fields if r.get(k) is not None}).model_dump(exclude_unset=True)
         start, end = data.get("actual_start"), data.get("actual_finish")
@@ -359,9 +361,8 @@ def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()], previe
             errors.append({"row": r["row"], "message": f"{r['code']}: the actual dates are in the future or out of order"})
         done = Decimal(100) if end else min(r.get("percent") or ZERO, Decimal(100))
         ids.setdefault(r["code"], uuid.uuid4())
-        if not errors:
-            ctx.db.add(m.Activity(id=ids[r["code"]], work_item_id=wbs.get(r["wbs_code"]), percent_complete=done, **own,
-                                  **data))
+        new_acts.append({"id": ids[r["code"]], "work_item_id": wbs.get(r["wbs_code"]), "percent_complete": done, **own,
+                         **dict.fromkeys(fields), "is_milestone": False, "duration_days": 1, **data})
     links = 0
     for r in rows:
         used = set()
@@ -373,11 +374,15 @@ def import_schedule(ctx: ProjectCtx, file: Annotated[UploadFile, File()], previe
             else:
                 used.add((code, kind))
                 links += 1
-                if not errors:
-                    ctx.db.add(m.ActivityDependency(predecessor_id=ids[code], successor_id=ids[r["code"]], kind=kind,
-                                                    lag_days=lag, **own))
+                new_links.append({"id": uuid.uuid4(), "predecessor_id": ids[code], "successor_id": ids[r["code"]],
+                                  "kind": kind, "lag_days": lag, **own})
     exports.refuse(errors)
     ctx.db.flush()
+    # Every row has the same keys, so each list becomes a few large statements.
+    if new_acts:
+        ctx.db.execute(insert(m.Activity), new_acts)
+    if new_links:
+        ctx.db.execute(insert(m.ActivityDependency), new_links)
     result = schedule.recalculate(ctx)  # refuses loops, which undoes the import
     record(ctx, "imported", ctx.project, {"activities": [None, len(rows)], "dependencies": [None, links],
                                           "work_items": [None, len(new_items)], "source": [None, name[-120:]]})

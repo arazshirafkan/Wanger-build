@@ -129,7 +129,8 @@ def render(kind: str, title: str, subtitle: str, header: Sequence[str], rows: Se
 IMPORT_COLUMNS = {"section", "code", "description", "unit", "quantity", "waste_percent", "material_rate",
                   "labour_rate", "equipment_rate", "other_rate"}
 _NUMERIC = IMPORT_COLUMNS - {"section", "code", "description", "unit"}
-MAX_ROWS = 5000
+MAX_ROWS = 50_000
+MAX_CSV = 50 * 1024 * 1024
 
 
 def read_table(file: IO[bytes], name: str, required: set[str], accepted: set[str]) -> list[tuple[int, dict[str, Any]]]:
@@ -141,15 +142,20 @@ def read_table(file: IO[bytes], name: str, required: set[str], accepted: set[str
             sheet = load_workbook(file, read_only=True, data_only=True).active
         except Exception:
             raise Invalid("The workbook could not be read") from None
-        table: list[tuple[Any, ...]] = [tuple(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 1)]  # type: ignore[union-attr]
+        table: list[tuple[Any, ...]] = [tuple(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 2)]  # type: ignore[union-attr]
     elif name.lower().endswith(".csv"):
         try:
-            content = file.read(20 * 1024 * 1024).decode("utf-8-sig")
+            raw_text = file.read(MAX_CSV + 1)
+            if len(raw_text) > MAX_CSV:
+                raise Invalid(f"The file is larger than {MAX_CSV // 1024**2} MB", code="too_large")
+            content = raw_text.decode("utf-8-sig")
         except UnicodeDecodeError:
             raise Invalid("Save the CSV file as UTF-8 and try again") from None
-        table = [tuple(r) for r in csv.reader(io.StringIO(content))][: MAX_ROWS + 1]
+        table = [tuple(r) for r in csv.reader(io.StringIO(content))][: MAX_ROWS + 2]
     else:
         raise Invalid("Upload a .csv or .xlsx file")
+    if len(table) > MAX_ROWS + 1:  # never import a part of a file as if it were the whole
+        raise Invalid(f"The file has more than {MAX_ROWS:,} rows. Split it, or remove empty formatted rows.", code="too_many_rows")
     if len(table) < 2:
         raise Invalid("The file has no data rows")
     # A file exported in any language can be imported again.

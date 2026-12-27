@@ -37,6 +37,9 @@ export function dateTime(v: string | null | undefined): string {
   if (!v) return "–";
   return new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium", timeStyle: "short", timeZone: region.timezone }).format(new Date(v));
 }
+/** A calendar month such as 2026-01. Financial months are Gregorian in every language. */
+export const month = (v: string) =>
+  new Intl.DateTimeFormat(`${i18next.language}-u-ca-gregory`, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${v}-01T00:00:00Z`));
 /** Today's date where the project is, not where the browser or the server is. */
 export function today(timeZone = region.timezone): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());

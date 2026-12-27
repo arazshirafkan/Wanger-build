@@ -8,7 +8,7 @@ import { RecordForm, useRefresh } from "@/components/form";
 import { Actions, RecordView, useRecord } from "@/components/record";
 import { Button, cn, Dialog, Drawer, Empty, errorText, Failed, Field, Loading, Menu, Notice, Panel, Select, Status, TitleBlock, toast, Scroll } from "@/components/ui";
 import { get, type Page as List, post, query, type Rec } from "@/lib/api";
-import { date, dateTime, money, number, percent, quantity } from "@/lib/format";
+import { date, dateTime, money, month, number, percent, quantity } from "@/lib/format";
 import { words } from "@/lib/i18n";
 import { recordUrl } from "@/lib/registers";
 import { useWorkspace } from "@/lib/session";
@@ -73,13 +73,13 @@ function Ledger({ line, kind }: { line: string | null; kind: string }) {
 const FLOW = ["received", "due_in", "planned_in", "paid", "due_out", "planned_out"] as const;
 /** Money in and out by month. Everything ahead of today is calculated from records, and the page says how. */
 export function CashFlow() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const w = useWorkspace();
   const q = useQuery<Rec>({ queryKey: ["cash-flow", w.projectId], queryFn: () => get(`${w.path}/cash-flow`) });
   if (q.error && !q.data) return <Page><Failed error={q.error} retry={() => void q.refetch()} /></Page>;
   if (!q.data) return <Page><Loading rows={10} /></Page>;
   const { months, totals, currency, position, lowest, retention_held: held, assumptions, currencies_without_rate: missing } = q.data;
-  const label = (m: string) => new Intl.DateTimeFormat(`${i18n.language}-u-ca-gregory`, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}T00:00:00Z`));
+  const label = (m: string) => month(m.slice(0, 7));
   const sum = (r: Rec, ...keys: string[]) => keys.reduce((n, k) => n + Number(r[k]), 0);
   const amount = (v: string, strong = false) => <span className={cn("num whitespace-nowrap", strong && Number(v) < 0 && "font-medium text-bad")}>{Number(v) ? money(v) : "–"}</span>;
   return (

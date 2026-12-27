@@ -1,0 +1,10 @@
+# Used by: docker compose --profile monitoring up -d
+# Add your own Alertmanager to be told about alerts; without it they are only listed at http://localhost:9090/alerts
+global: { scrape_interval: 30s, evaluation_interval: 30s }
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: wanger-api
+    metrics_path: /api/v1/metrics
+    authorization: { credentials_file: /run/secrets/metrics_token }
+    static_configs: [{ targets: ["api:8000"] }]
+# alerting: { alertmanagers: [{ static_configs: [{ targets: ["alertmanager:9093"] }] }] }

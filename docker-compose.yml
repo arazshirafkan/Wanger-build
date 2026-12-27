@@ -14,7 +14,7 @@ x-api: &api
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
@@ -22,7 +22,7 @@ services:
     volumes: [database:/var/lib/postgresql/data, ./infrastructure/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro]
     healthcheck: { test: ["CMD", "pg_isready", "-U", "wanger", "-d", "wanger", "-h", "127.0.0.1"], interval: 5s, retries: 20 }
   redis:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:8-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
     restart: unless-stopped
     command: ["valkey-server", "--save", "", "--appendonly", "no"] # counters only, nothing to keep
     healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 5s, retries: 20 }
@@ -47,4 +47,21 @@ services:
     ports: ["${WEB_PORT:-8080}:8080"]
     depends_on: { api: { condition: service_healthy } }
 
-volumes: { database: {}, files: {} }
+  # Optional: docker compose --profile antivirus up. Set WANGER_ANTIVIRUS_HOST=clamav. Needs about 1.5 GB of memory.
+  clamav:
+    profiles: [antivirus]
+    image: clamav/clamav:stable@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+    restart: unless-stopped
+    environment: { CLAMD_CONF_StreamMaxLength: 210M, CLAMD_CONF_MaxScanSize: 210M, CLAMD_CONF_MaxFileSize: 210M }
+    volumes: [signatures:/var/lib/clamav]
+  # Optional: docker compose --profile monitoring up. Set WANGER_METRICS_TOKEN. The page is open to this machine only.
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    secrets: [metrics_token]
+    volumes: [./infrastructure/monitoring:/etc/prometheus:ro, measurements:/prometheus]
+
+secrets: { metrics_token: { environment: WANGER_METRICS_TOKEN } }
+volumes: { database: {}, files: {}, signatures: {}, measurements: {} }

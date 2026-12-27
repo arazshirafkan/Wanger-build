@@ -1,0 +1,2 @@
+# The published SHA-1 test key of RFC 6238, appendix B, used to check the one-time codes against the standard's own table.
+d3ffa1fb93819732ab4f4b7974aa47e039bfd272:apps/api/tests/test_account_security.py:generic-api-key:43

@@ -1,0 +1,8 @@
+# Versions are pinned; this proposes updates as pull requests. Active once this file is on the default branch.
+version: 2
+updates:
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: monthly }, groups: { actions: { patterns: ["*"] } } }
+  - { package-ecosystem: docker, directories: [/apps/api, /apps/web], schedule: { interval: weekly }, groups: { images: { patterns: ["*"] } } }
+  - { package-ecosystem: docker-compose, directory: /, schedule: { interval: weekly }, groups: { images: { patterns: ["*"] } } }
+  - { package-ecosystem: uv, directory: /apps/api, schedule: { interval: weekly }, groups: { python: { patterns: ["*"] } } }
+  - { package-ecosystem: npm, directory: /apps/web, schedule: { interval: weekly }, groups: { web: { patterns: ["*"] } } }

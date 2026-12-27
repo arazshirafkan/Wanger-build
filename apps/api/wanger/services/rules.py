@@ -524,7 +524,7 @@ def cash_shortfall(f: Facts) -> Iterator[Insight]:
         yield Insight(
             "cash_shortfall", "budget", "high" if soon else "medium",
             "Payments run ahead of income from {{month}}. The lowest point is in {{lowest}}",
-            {"month": first["month"], "lowest": low["month"]},
+            {"month": f"{first['month']:%Y-%m}", "lowest": f"{low['month']:%Y-%m}"},
             "Recorded payments, approved invoices, open orders and contracts, and the remaining forecast, added up by month.",
             "Bill completed work, agree payment dates, or arrange finance before that month.",
             ref_of(f.project), flow["assumptions"][:3], "indicative", impact_amount=-low["amount"],

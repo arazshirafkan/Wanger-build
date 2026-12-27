@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env: { POSTGRES_PASSWORD: postgres }
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 20
@@ -26,7 +26,7 @@ jobs:
         run: psql -h localhost -U postgres -c "create role wanger login createdb password 'wanger'" -c "create database wanger owner wanger"
       - run: uv run ruff check . ../../scripts
       - run: uv run mypy wanger
-      - run: uv run pytest --cov=wanger --cov-report=term --cov-fail-under=85
+      - run: uv run pytest --cov=wanger --cov-report=term --cov-fail-under=90
       - run: uv run python ../../scripts/i18n_keys.py --check
       - run: uv run pip-audit --skip-editable
 
@@ -55,6 +55,7 @@ jobs:
         run: |
           sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e "s/^WANGER_DB_PASSWORD=.*/WANGER_DB_PASSWORD=$(openssl rand -hex 24)/" \
               -e "s/^WANGER_SECRET_KEY=.*/WANGER_SECRET_KEY=$(openssl rand -hex 32)/" .env.example > .env
+          sed -i "s/^WANGER_METRICS_TOKEN=.*/WANGER_METRICS_TOKEN=$(openssl rand -hex 24)/" .env
           echo WANGER_RATE_LIMIT_ENABLED=false >> .env
           docker compose up --build --wait --wait-timeout 300
       - run: npm ci && npx playwright install --with-deps chromium
@@ -62,6 +63,20 @@ jobs:
       - run: npm run e2e
         working-directory: apps/web
         env: { E2E_URL: "http://localhost:8080" }
+      - name: Back up, restore into a second installation, compare
+        run: openssl rand -hex 24 > passphrase && BACKUP_PASSPHRASE_FILE=passphrase scripts/verify_recovery.sh --sample
+      - name: Check the monitoring rules
+        run: >
+          docker run --rm -v "$PWD/infrastructure/monitoring:/etc/prometheus:ro" --entrypoint promtool
+          prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+          test rules /etc/prometheus/alerts.test.yml
+      - name: Look for known vulnerabilities in the images
+        run: |
+          for image in wanger-build-api wanger-build-web; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77 \
+              "docker:$image" --only-fixed --fail-on high
+          done
       - if: failure()
         run: docker compose logs --tail 200
       - uses: actions/upload-artifact@v5
@@ -73,4 +88,4 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
-      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --redact
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --redact

@@ -1,0 +1,27 @@
+groups:
+  - name: wanger
+    rules:
+      - alert: ApiDown
+        expr: up{job="wanger-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "The API does not answer, or cannot reach its database" }
+      - alert: ManyErrors
+        expr: sum(rate(wanger_http_requests_total{status=~"5.."}[5m])) / sum(rate(wanger_http_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "More than 2% of requests fail" }
+      - alert: SlowRequests
+        expr: histogram_quantile(0.95, sum by (le) (rate(wanger_http_request_seconds_bucket[10m]))) > 2.5
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "One request in twenty takes longer than 2.5 seconds" }
+      - alert: QueueStuck # also the sign that the worker is not running
+        expr: wanger_queue_oldest_seconds{status="pending"} > 1800
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "Messages in {{ $labels.queue }} have waited for more than 30 minutes. Is the worker running?" }
+      - alert: MessagesFailed
+        expr: increase(wanger_queue_size{status="failed"}[1h]) > 0
+        labels: { severity: warning }
+        annotations: { summary: "Messages in {{ $labels.queue }} could not be delivered" }

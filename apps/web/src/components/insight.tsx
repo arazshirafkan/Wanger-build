@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Rec } from "@/lib/api";
-import { date, dateTime, money, number } from "@/lib/format";
+import { date, dateTime, money, month, number } from "@/lib/format";
 import { words } from "@/lib/i18n";
 import { recordUrl } from "@/lib/registers";
 import { useWorkspace } from "@/lib/session";
@@ -16,6 +16,7 @@ export function useSentence() {
   const { t } = useTranslation();
   return (template: string, params: Rec = {}): string => String(t(template, Object.fromEntries(Object.entries(params).map(([k, v]) => {
     if (typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v)) return [k, date(v)];
+    if (typeof v === "string" && /^\d{4}-\d\d$/.test(v)) return [k, month(v)];
     if (typeof v === "string" && /^-?\d+\.\d+$/.test(v)) return [k, v.split(".")[1]!.length === 4 || v.split(".")[1]!.length === 2 ? money(v).replace(/([.٫]\d\d)0+$/, "$1") : number(v, 1)];
     if (typeof v === "number") return [k, number(v, 2)];
     if (["status", "category", "severity"].includes(k) && typeof v === "string") return [k, t(words(v))];

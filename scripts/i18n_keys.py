@@ -80,7 +80,7 @@ for path in (ROOT / "apps/api/wanger").rglob("*.py"):
             name = getattr(node.func, "id", getattr(node.func, "attr", ""))
             if name == "tr" and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and " " in str(node.args[1].value):
                 keys.add(str(node.args[1].value))
-            if name in ("Invalid", "Conflict", "Forbidden", "TooManyRequests", "Unauthorized", "AppError", "ValueError",
+            if name in ("Invalid", "Conflict", "Forbidden", "TooManyRequests", "Busy", "Unauthenticated", "Unauthorized", "AppError", "ValueError",
                         "_error", "NotFound"):
                 for a in node.args:
                     if isinstance(a, ast.Constant) and isinstance(a.value, str) and " " in a.value:

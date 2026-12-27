@@ -1,4 +1,4 @@
-# System architecture
+# Architecture
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ One modular monolith, one database and one worker. [ADR 1](adr/0001-modular-mono
 | `services` | Business rules: scheduling, cost, estimating, intelligence, graph, AI, sync, exports, outbound messages |
 | `api` | HTTP routes; thin |
 
-**The resource engine** (`core/resource.py`) is the centre. Each of the 58 registers is a declaration: a model, a permission
+**The resource engine** (`core/resource.py`) is the centre. Each of the 61 registers is a declaration: a model, a permission
 area, its lines, and its state transitions. Reading, filtering, validation, tenant checks, optimistic locking, history,
 notifications and webhooks then have a single implementation. Rules that differ are hooks (`before_save`, `after_save`,
 transition effects) in `services`. See [ADR 2](adr/0002-resource-engine.md).
@@ -51,5 +51,21 @@ frontend work; it needs a translation, which a test enforces.
 ## Scaling
 
 The API holds no state, so more copies can run. The worker claims rows with `SKIP LOCKED`, so more than one is safe. The
-first limit will be PostgreSQL; list endpoints are paged and tenant columns are indexed. Without Redis, rate limits are
-counted per process.
+first limit is processor time in the API, then PostgreSQL's connections. Each process admits only as many requests as it has
+database connections and lets the others wait; after 15 seconds a request is answered with `503` and `Retry-After`. See
+[ADR 9](adr/0009-admission-before-threads.md). Without Redis, rate limits are counted per process.
+
+## Failures
+
+| What fails | What happens |
+|---|---|
+| Database | `/ready` and requests answer `503`; nothing is half written, because each request is one transaction |
+| Redis | Rate limits are counted per process |
+| Worker | Nothing is lost: mail and webhooks wait in the database, and an alert fires after 30 minutes |
+| Mail server, webhook receiver | Eight attempts over about four and a half days, then marked failed |
+| Virus scanner, if configured | Uploads are refused |
+| Language model | The user sees an error; no other feature uses it |
+
+## Tracing a problem
+
+Each request has an id: in the response header, in error messages and in every log line. There is no distributed tracing.

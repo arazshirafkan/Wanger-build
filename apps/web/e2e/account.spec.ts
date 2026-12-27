@@ -33,8 +33,8 @@ test("two-step verification: set-up, sign-in, recovery code, removal", async ({ 
   await expect(d.getByText("That code is not correct or was already used")).toBeVisible();
   await d.getByLabel("Code from the app").fill(totp(key));
   await d.getByRole("button", { name: "Continue" }).click();
+  await expect(d.getByRole("listitem")).toHaveCount(10);  // allTextContents does not wait for the answer
   const codes = await d.getByRole("listitem").allTextContents();
-  expect(codes).toHaveLength(10);
   await d.getByRole("button", { name: "I have saved them" }).click();
   await expect(page.getByText("On. Signing in needs your password")).toBeVisible();
 

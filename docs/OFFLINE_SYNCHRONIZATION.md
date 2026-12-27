@@ -29,4 +29,5 @@ the decision. Losing the connection or a server error means trying again with gr
 ## Limits
 
 Synchronization runs while the app is open; there is no background sync. Browsers may clear storage under pressure.
+The queue is not encrypted on the device; use the lock and encryption of the device itself.
 Very large photographs use the device's storage quota.

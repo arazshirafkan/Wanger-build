@@ -6,8 +6,9 @@ The same help, in English and Persian, is in the application under **Help**.
 
 1. Create an account and an organization. Check the currency, weekend and calendar: they affect every calculation.
 2. **Members**: invite people. Without e-mail configured, copy the link and send it yourself.
-3. Create a project with a start date and target finish, then activate it.
-4. **Project settings**: add the team.
+3. Turn on two-step verification in your account settings. An administrator can require it for everyone.
+4. Create a project with a start date and target finish, then activate it.
+5. **Project settings**: add the team.
 
 ## Planning
 
@@ -26,7 +27,8 @@ what is waiting. If two people changed the same record, the sync centre asks whi
 
 ## Approvals
 
-By default nobody can decide on their own record. If an action is missing, look at the record: it says why, or ask an
+In **Organization settings → Rules** an administrator can require that nobody decides on their own record. It is off at first, because
+a person working alone could not approve anything; turn it on as soon as a second person can approve. If an action is missing, look at the record: it says why, or ask an
 administrator about your role. **My work** lists what waits for you.
 
 ## Exports

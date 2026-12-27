@@ -10,6 +10,7 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, gene
 from prometheus_client.multiprocess import MultiProcessCollector
 from sqlalchemy import text
 
+from .config import get_settings
 from .db import get_engine, new_session, set_system
 
 REQUESTS = Counter("wanger_http_requests_total", "Requests", ["method", "route", "status"])
@@ -22,10 +23,13 @@ def observe(method: str, route: str, status: int, seconds: float) -> None:
     SECONDS.labels(method, route).observe(seconds)
 
 
+# Overdue, not old: a message whose receiver is down waits for its next attempt, and that is not a stuck queue. Neither are
+# messages for a webhook that its owner has switched off, nor mail in an installation without a mail server.
 _QUEUES = {
-    "webhooks": "select status, count(*), coalesce(extract(epoch from now() - min(created_at)), 0) "
-                "from webhook_deliveries where status <> 'delivered' group by status",
-    "emails": "select status, count(*), coalesce(extract(epoch from now() - min(created_at)), 0) "
+    "webhooks": "select d.status, count(*), max(extract(epoch from now() - d.next_attempt_at)) filter (where h.is_active) "
+                "from webhook_deliveries d join webhooks h on h.id = d.webhook_id "
+                "where d.status <> 'delivered' group by d.status",
+    "emails": "select status, count(*), max(extract(epoch from now() - next_attempt_at)) "
               "from outbound_emails where status <> 'sent' group by status"}
 
 
@@ -33,17 +37,17 @@ def render() -> bytes:
     """Process counters plus the state of the queues, read from the database at scrape time."""
     live = CollectorRegistry()
     size = Gauge("wanger_queue_size", "Outgoing messages by state", ["queue", "status"], registry=live)
-    age = Gauge("wanger_queue_oldest_seconds", "Age of the oldest message", ["queue", "status"], registry=live)
+    late = Gauge("wanger_queue_overdue_seconds", "Longest time a pending message has been due", ["queue"], registry=live)
     busy = Gauge("wanger_database_connections_in_use", "Connections checked out in this process", registry=live)
     busy.set(get_engine().pool.checkedout())  # type: ignore[attr-defined]
     with new_session() as db:
         set_system(db)
         for queue, sql in _QUEUES.items():
-            found = {r[0]: (r[1], float(r[2])) for r in db.execute(text(sql))}
+            found = {r[0]: (r[1], float(r[2] or 0)) for r in db.execute(text(sql))}
             for status in ("pending", "failed"):
-                count, oldest = found.get(status, (0, 0.0))
-                size.labels(queue, status).set(count)
-                age.labels(queue, status).set(oldest)
+                size.labels(queue, status).set(found.get(status, (0, 0.0))[0])
+            waiting = queue != "emails" or get_settings().smtp_host
+            late.labels(queue).set(max(0.0, found.get("pending", (0, 0.0))[1]) if waiting else 0)
     if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
         shared = CollectorRegistry()
         MultiProcessCollector(shared)

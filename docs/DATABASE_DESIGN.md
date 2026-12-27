@@ -1,6 +1,7 @@
 # Database design
 
-PostgreSQL, 97 tables, 87 of them protected by row-level security. Two migrations: the schema, then security rules.
+PostgreSQL, 103 tables including Alembic's own. 97 have forced row-level security; the other six are `users`,
+`auth_tokens`, `user_sessions`, `security_events`, `outbound_emails` and `alembic_version`. Five migrations.
 
 | Base | Adds | Used by |
 |---|---|---|
@@ -14,7 +15,7 @@ PostgreSQL, 97 tables, 87 of them protected by row-level security. Two migration
 
 - Tenant references are composite foreign keys that include `organization_id`, so a record cannot point into another
   organization even if application code is wrong.
-- Row-level security is forced on every table with business records. See [TENANT_ISOLATION.md](TENANT_ISOLATION.md).
+- Row-level security is forced on every table that belongs to an organization. See [TENANT_ISOLATION.md](TENANT_ISOLATION.md).
 - `ledger_entries` and `audit_logs` reject updates and deletes through a trigger; corrections are new rows.
 - Money, quantities and rates are `numeric`. No floating point is stored.
 - `version` increases with every change and is required for edits. A stale version returns `409`.

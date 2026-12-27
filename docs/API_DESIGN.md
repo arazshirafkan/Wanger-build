@@ -25,7 +25,7 @@ Query: `q`, `page`, `page_size` (at most 200), `sort=-due_date`, and filters suc
 - Decimals are strings: `"1250.50"`. Dates are `YYYY-MM-DD`; times are UTC.
 - Errors: `{"error": {"code", "message", "details", "request_id"}}`. Rely on `code`, not on the message.
 - `401` sign in, `403` not allowed, `404` absent or not visible to you, `409` changed by someone else or wrong state,
-  `422` invalid, `429` too many requests.
+  `422` invalid, `429` too many requests, `503` busy or not available. After `429` and `503`, wait as `Retry-After` says.
 
 ## Authentication
 

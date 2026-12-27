@@ -3,11 +3,14 @@
 For a Compose installation:
 
 ```bash
-scripts/backup.sh /var/backups/wanger          # prints the new directory
+export BACKUP_PASSPHRASE_FILE=/root/wanger-passphrase   # encrypts with GnuPG, AES-256
+export BACKUP_KEEP_DAYS=30                               # optional; the three newest are always kept
+scripts/backup.sh /var/backups/wanger                    # prints the new directory
 ```
 
-It contains the database, the files and their checksums. **Keep `WANGER_SECRET_KEY` separately**; without it, stored
-webhook secrets cannot be read. Copy backups to another place and encrypt them: they contain everything.
+It contains the database, the files and their checksums. A directory whose name ends in `.partial` was interrupted and is
+not a backup. **Keep the passphrase and `WANGER_SECRET_KEY` somewhere else**: without the first a backup cannot be opened,
+without the second stored webhook secrets and two-step verification cannot be read. Copy backups to another place.
 
 ## Restore
 
@@ -19,18 +22,30 @@ scripts/restore.sh /var/backups/wanger/20260101T000000Z
 docker compose up -d --wait
 ```
 
-The script checks the checksums and refuses an installation that has accounts. To rehearse beside a running system, set
-`COMPOSE_PROJECT_NAME` and `WEB_PORT` to other values.
+Before it changes anything the script checks the checksums and the passphrase, and refuses an installation that has
+accounts.
 
-## Tested
+## Prove that it works
 
-On 26 December 2026 a small installation (6 accounts, 3 projects) was backed up and restored into a second one. Row
-counts matched, all 87 row-level-security policies were present and the restored system reported ready. That is a check
-of the procedure, not of recovery time with real volumes.
+```bash
+scripts/verify_recovery.sh            # reads the running installation, restores into a second, temporary one
+scripts/verify_recovery.sh --sample   # for test installations: also signs in and compares reports
+```
+
+A backup command that succeeds proves nothing, so this compares both sides: the whole schema with its constraints,
+indexes, triggers, policies and grants; the database role; every row of every table by checksum; every file; and that each
+organization still sees only its own rows. With `--sample` it also compares reports of two organizations as a user, opens a
+document, and checks that one cannot open the other's. CI runs it on every push. Nobody should be working meanwhile.
+
+**Last local result, 27 December 2026:** 103 tables with 28,260 rows, 97 policies, 385 foreign keys, 379 indexes and
+25 files were identical. 96 tables × 17 organizations showed no foreign row. A wrong passphrase, a damaged file and an
+occupied installation were refused. It took 39 seconds; your volumes will take longer, so time your own rehearsal.
+
+The first version of the restore script had lost the default rights on the schema. This check found it.
 
 ## Advice
 
-- Schedule it daily, and rehearse a restore every three months.
+- Back up daily, and rehearse every three months with `verify_recovery.sh`.
 - For less than a day of possible loss, add PostgreSQL point-in-time recovery or use a managed database that has it.
 - With S3 storage the script does not copy files. Turn on versioning in the bucket.
 - Files and database are copied one after the other, so a file uploaded in between may be missing its record. That is harmless.

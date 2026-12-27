@@ -20,7 +20,9 @@ Baselines are copies; later changes never alter them.
 
 ## Import and export
 
-CSV or Excel. Required columns: `code`, `name`. Optional: `duration_days`, `milestone` (`yes`), `predecessors`,
+Microsoft Project XML and P6 XER: see [INTEROPERABILITY.md](INTEROPERABILITY.md).
+
+CSV or Excel, up to 50,000 rows. Required columns: `code`, `name`. Optional: `duration_days`, `milestone` (`yes`), `predecessors`,
 `not_before`, `deadline`, `wbs_code`. Dates are `YYYY-MM-DD`.
 
 Predecessors: `A10; A20 SS+3; A30 FF-2`. Put a space before the link type. All rows are imported or none, and problems
@@ -28,4 +30,4 @@ are listed by row. Existing activities are never changed. The export has the sam
 
 ## Limits
 
-One calendar per organization. No resource levelling, no hours, no splitting of activities, no XER or MS Project files.
+One calendar per organization. No resource levelling, no hours, no splitting of activities.

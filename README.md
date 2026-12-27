@@ -6,7 +6,8 @@ An open construction operating system: plan, estimate, buy, build, check and han
 decision traceable to its records. For any country, in English and Persian, with or without a connection on site.
 
 > **Status: pre-release (0.1.0).** The workflows below run and are tested. The system has not been deployed publicly,
-> used on a real project or independently security-reviewed. See [ROADMAP.md](ROADMAP.md) for what is missing.
+> used on a real project or independently security-reviewed. See [Release readiness](docs/RELEASE_READINESS.md) for the evidence
+> and [ROADMAP.md](ROADMAP.md) for what is missing.
 
 ## What makes it different
 
@@ -16,7 +17,7 @@ decision traceable to its records. For any country, in English and Persian, with
 - **Offline work that never overwrites silently.** Conflicts show both versions.
 - **What-if on the real schedule.** See what a late delivery does before deciding.
 - **No home country.** Currency, calendar, weekend, units and taxes are settings.
-- **Your data is yours.** Exports everywhere, REST API, signed webhooks, self-hosting, MIT licence.
+- **Your data is yours.** Exports everywhere, Microsoft Project and P6 schedules, BCF, REST API, signed webhooks, self-hosting, MIT licence.
 
 ## Try it
 
@@ -43,8 +44,8 @@ PostgreSQL, Redis-compatible Valkey, and disk or S3-compatible storage.
 ```
 apps/api         API, worker, migrations, tests
 apps/web         interface, unit tests, browser tests
-infrastructure   database set-up for containers
-scripts          backup, restore, sample data, benchmark, translation keys
+infrastructure   database set-up and monitoring
+scripts          backup, restore, recovery check, sample data, benchmarks, translation keys
 docs             documentation and decisions
 ```
 
@@ -53,10 +54,10 @@ docs             documentation and decisions
 | | |
 |---|---|
 | Product | [Specification](docs/PRODUCT_SPECIFICATION.md) · [User guide](docs/USER_GUIDE.md) · [Positioning](docs/MARKET_POSITIONING.md) · [Globalization](docs/GLOBALIZATION.md) |
-| Design | [Architecture](docs/SYSTEM_ARCHITECTURE.md) · [Decisions](docs/adr/README.md) · [Database](docs/DATABASE_DESIGN.md) · [API](docs/API_DESIGN.md) |
-| Engines | [Finance](docs/FINANCIAL_MODEL.md) · [Scheduling](docs/SCHEDULING_ENGINE.md) · [Intelligence](docs/CONSTRUCTION_INTELLIGENCE.md) · [Assistant](docs/AI_ARCHITECTURE.md) · [BIM](docs/BIM_INTEROPERABILITY.md) · [Offline](docs/OFFLINE_SYNCHRONIZATION.md) |
+| Design | [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/adr/README.md) · [Database](docs/DATABASE_DESIGN.md) · [API](docs/API_DESIGN.md) |
+| Engines | [Finance](docs/FINANCIAL_MODEL.md) · [Scheduling](docs/SCHEDULING_ENGINE.md) · [Intelligence](docs/CONSTRUCTION_INTELLIGENCE.md) · [Assistant](docs/AI_ARCHITECTURE.md) · [File formats and BIM](docs/INTEROPERABILITY.md) · [Offline](docs/OFFLINE_SYNCHRONIZATION.md) |
 | Security | [Controls and limits](docs/SECURITY_ARCHITECTURE.md) · [Tenant isolation](docs/TENANT_ISOLATION.md) · [Reporting](SECURITY.md) |
-| Operation | [Deployment](docs/DEPLOYMENT.md) · [Backup](docs/BACKUP_AND_RECOVERY.md) · [Testing](docs/TESTING.md) · [Performance](docs/PERFORMANCE.md) |
+| Operation | [Release readiness](docs/RELEASE_READINESS.md) · [Deployment](docs/DEPLOYMENT.md) · [Backup](docs/BACKUP_AND_RECOVERY.md) · [Testing](docs/TESTING.md) · [Performance](docs/PERFORMANCE.md) |
 
 ## Licence
 

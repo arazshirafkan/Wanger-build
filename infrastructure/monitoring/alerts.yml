@@ -17,7 +17,7 @@ groups:
         labels: { severity: warning }
         annotations: { summary: "One request in twenty takes longer than 2.5 seconds" }
       - alert: QueueStuck # also the sign that the worker is not running
-        expr: wanger_queue_oldest_seconds{status="pending"} > 1800
+        expr: wanger_queue_overdue_seconds > 1800
         for: 5m
         labels: { severity: critical }
         annotations: { summary: "Messages in {{ $labels.queue }} have waited for more than 30 minutes. Is the worker running?" }

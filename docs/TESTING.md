@@ -3,11 +3,14 @@
 | Suite | Command | Covers |
 |---|---|---|
 | API | `cd apps/api && uv run pytest` | Rules, permissions, isolation, migrations, and the 16-step acceptance workflow, on real PostgreSQL |
-| Coverage | `uv run pytest --cov=wanger` | CI fails below 85 % |
+| Coverage | `uv run pytest --cov=wanger` | CI fails below 90 % |
 | Static | `uv run ruff check . ../../scripts`, `uv run mypy wanger` | |
 | Interface | `cd apps/web && npm test` | Number and date handling, offline queue, translation completeness |
 | Static | `npm run lint`, `npm run typecheck` | |
-| Browser | `npm run e2e` | The workflow with two people, offline conflicts, and every page in both languages on desktop and phone |
+| Browser | `npm run e2e` | The workflow with two people, accounts and two-step verification, offline work, and every page in both languages on desktop, tablet and phone |
+| Recovery | `scripts/verify_recovery.sh --sample` | Backup, restore into a second installation, and comparison of schema, rows, files, reports and isolation |
+| Alerts | `promtool test rules infrastructure/monitoring/alerts.test.yml` | Each alert fires and stays quiet when it should |
+| Images | `grype` on both images | Known vulnerabilities that have a fix |
 | Dependencies | `uv run pip-audit --skip-editable`, `npm audit` | Known vulnerabilities |
 
 Tests need a role that may create databases; each worker gets its own (`wanger_test_*`).
@@ -21,8 +24,11 @@ The page tests fail on accessibility violations (axe, WCAG 2 A and AA), console 
 untranslated text. Automated checks find only part of accessibility problems; there has been no test with
 screen-reader users.
 
-**Performance.** `scripts/benchmark.py` fills a project with 2,000 activities and 300 invoices, and times requests.
-Results are in [PERFORMANCE.md](PERFORMANCE.md).
+`uv run pytest -n 3` runs the API tests in parallel.
 
-**Not covered:** real SMTP, a real S3 service (simulated with moto), a real language model, Safari and Firefox, and load
-from many simultaneous users.
+**Performance.** `scripts/benchmark.py` times requests on a schedule of any size; `scripts/load_test.py` measures large
+registers, many users, and edits in the same moment. Results are in [PERFORMANCE.md](PERFORMANCE.md).
+
+**Not covered:** a real mail provider (a small SMTP server in the tests stands in), a real S3 service (simulated with moto),
+a real language model, Safari and Firefox, real phones, files exported by a real P6 installation, and hours of continuous
+load.

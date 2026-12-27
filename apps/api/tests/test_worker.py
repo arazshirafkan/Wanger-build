@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from wanger import worker
+from wanger.core import metrics
 from wanger.core.db import new_session, set_system
 from wanger.models import Notification, OutboundEmail, SecurityEvent, WebhookDelivery
 from wanger.services import outbound
@@ -80,6 +81,21 @@ def test_a_mail_server_that_is_down_for_a_while_loses_nothing(mail, outbox, sett
     db.commit()
     worker.tick()
     assert row().status == "sent" and len(mail.inbox) == 1
+
+
+def test_only_mail_that_is_due_counts_as_a_stuck_queue(mail, outbox, settings):
+    """The alert on this number would otherwise ring for every receiver that is down, and forever without a mail server."""
+    db, row = outbox
+
+    def overdue(minutes):
+        db.execute(update(OutboundEmail).where(OutboundEmail.id == row().id)
+                   .values(next_attempt_at=dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes)))
+        db.commit()
+        line = next(x for x in metrics.render().decode().splitlines() if x.startswith('wanger_queue_overdue_seconds{queue="emails"}'))
+        return float(line.split()[1])
+    assert overdue(-60) == 0 and overdue(60) >= 3600
+    settings.smtp_host = None
+    assert overdue(60) == 0
 
 
 def test_a_mail_server_without_encryption_never_sees_the_message(mail, outbox, settings):

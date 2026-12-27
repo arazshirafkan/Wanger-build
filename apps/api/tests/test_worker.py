@@ -112,8 +112,10 @@ def test_clean_up_deletes_old_copies_and_respects_each_retention_period():
         def count(model, w):
             return db.scalar(select(func.count()).select_from(model).where(model.organization_id == uuid.UUID(w.owner.org)))
         for model in (Notification, WebhookDelivery):
-            db.execute(update(model).values(created_at=old, updated_at=old))
-        db.execute(update(WebhookDelivery).where(WebhookDelivery.organization_id == uuid.UUID(relaxed.owner.org)).values(status="delivered"))
+            db.execute(update(model).values(created_at=old))
+        db.execute(update(WebhookDelivery).where(WebhookDelivery.organization_id == uuid.UUID(relaxed.owner.org))
+                   .values(status="delivered", updated_at=old))
+        db.execute(update(WebhookDelivery).where(WebhookDelivery.organization_id == uuid.UUID(strict.owner.org)).values(updated_at=old))
         db.commit()
         events = db.scalar(select(func.count()).select_from(SecurityEvent))
         assert count(Notification, strict) and count(Notification, relaxed)

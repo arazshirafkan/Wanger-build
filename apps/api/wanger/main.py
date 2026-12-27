@@ -83,7 +83,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError):
-        headers = {"Retry-After": "60"} if exc.status == 429 else None
+        headers = {"Retry-After": "60"} if exc.status == 429 else {"Retry-After": "5"} if exc.status == 503 else None
         return _error(exc.status, exc.code, exc.message, exc.details, headers)
 
     async def validation_error(_: Request, exc: Exception):

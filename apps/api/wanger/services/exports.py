@@ -12,6 +12,7 @@ from typing import IO, Any
 from fpdf import FPDF
 from fpdf.fonts import FontFace
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -43,25 +44,27 @@ def to_csv(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> bytes:
 
 def to_xlsx(title: str, header: Sequence[str], rows: Iterable[Sequence[Any]], notes: Sequence[str] = (),
             language: str = "en") -> bytes:
-    book = Workbook()
-    sheet = book.active
-    assert sheet is not None
+    # Streamed row by row: a normal sheet searches itself for its last row, which took minutes with 10,000 rows.
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet()
+    rows = list(rows)
     sheet.sheet_view.rightToLeft = language in labels.RTL
     sheet.title = "".join(c for c in title if c not in r"[]:*?/\ ")[:31] or "Export"
-    sheet.append(list(header))
-    for cell in sheet[1]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="16324F")
-    widths = [len(str(h)) for h in header]
-    for row in rows:
-        sheet.append([_safe(v) for v in row])
-        for i, v in enumerate(row):
-            widths[i] = min(60, max(widths[i], len(str(v or ""))))
-            if isinstance(v, Decimal):
-                sheet.cell(sheet.max_row, i + 1).number_format = "#,##0.00####"
-    for i, width in enumerate(widths, 1):
-        sheet.column_dimensions[get_column_letter(i)].width = width + 3
+    for i, name in enumerate(header):  # widths and the frozen row have to be written before the first row
+        longest = max((len(str(row[i] or "")) for row in rows), default=0)
+        sheet.column_dimensions[get_column_letter(i + 1)].width = min(60, max(len(str(name)), longest)) + 3
     sheet.freeze_panes = "A2"
+
+    def cell(value: Any, **style: Any) -> Any:
+        made = WriteOnlyCell(sheet, value)
+        for name, v in style.items():
+            setattr(made, name, v)
+        return made
+
+    font, fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="16324F")
+    sheet.append([cell(h, font=font, fill=fill) for h in header])
+    for row in rows:
+        sheet.append([cell(v, number_format="#,##0.00####") if isinstance(v, Decimal) else _safe(v) for v in row])
     for note in notes:
         sheet.append([])
         sheet.append([_safe(note)])

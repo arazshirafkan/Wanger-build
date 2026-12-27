@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "test", "production"] = "development"
     database_url: str = "postgresql+psycopg://wanger:wanger@localhost:5432/wanger"
+    # Connections per process. All processes together must stay below max_connections of PostgreSQL (100 by default).
+    database_pool: int = Field(default=20, ge=3, le=200)
     redis_url: str | None = None
     secret_key: str = "development-only-secret-change-me-please"  # noqa: S105 - refused in production
     public_url: str = "http://localhost:5173"

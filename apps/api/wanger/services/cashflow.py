@@ -60,24 +60,30 @@ def project_cash_flow(ctx: Ctx, report: dict[str, Any] | None = None, finish: dt
             return ZERO
         return finance.rnd(ctx, amount * rate, currency)
 
-    for pay, inv in ctx.db.execute(select(Payment, Invoice).join(Invoice, Invoice.id == Payment.invoice_id).where(
-            Payment.project_id == ctx.project_id, Payment.status == "recorded", Payment.deleted_at.is_(None))):
-        column = "paid" if inv.direction == "payable" else "received"
-        table[_month(pay.paid_on)][column] += convert(pay.amount, inv.currency, pay.paid_on)
+    # Added up by the database: a project can have tens of thousands of invoices and payments.
+    for direction, money, on, amount in ctx.db.execute(
+            select(Invoice.direction, Invoice.currency, Payment.paid_on, func.sum(Payment.amount))
+            .join(Invoice, Invoice.id == Payment.invoice_id)
+            .where(Payment.project_id == ctx.project_id, Payment.status == "recorded", Payment.deleted_at.is_(None))
+            .group_by(Invoice.direction, Invoice.currency, Payment.paid_on)):
+        table[_month(on)]["paid" if direction == "payable" else "received"] += convert(amount, money, on)
 
     held_in = held_out = ZERO
     billed: dict[uuid.UUID, Decimal] = defaultdict(lambda: ZERO)
-    for inv in ctx.db.scalars(select(Invoice).where(
-            Invoice.project_id == ctx.project_id, Invoice.status == "approved", Invoice.deleted_at.is_(None))):
-        due, held = finance.payable_now(inv), inv.retention_amount - inv.retention_released
-        incoming = inv.direction == "receivable"
-        when = max(inv.due_date or today, today)
+    still_held = Invoice.retention_amount - Invoice.retention_released
+    when = func.greatest(Invoice.due_date, today)  # ignores a missing due date
+    for direction, money, contract_id, on, due, held, net in ctx.db.execute(
+            select(Invoice.direction, Invoice.currency, Invoice.contract_id, when,
+                   func.sum(Invoice.total - still_held - Invoice.paid_amount), func.sum(still_held), func.sum(Invoice.subtotal))
+            .where(Invoice.project_id == ctx.project_id, Invoice.status == "approved", Invoice.deleted_at.is_(None))
+            .group_by(Invoice.direction, Invoice.currency, Invoice.contract_id, when)):
+        incoming = direction == "receivable"
         if due:
-            table[_month(when)]["due_in" if incoming else "due_out"] += convert(due, inv.currency, today)
-        amount = convert(held, inv.currency, today)
+            table[_month(on)]["due_in" if incoming else "due_out"] += convert(due, money, today)
+        amount = convert(held, money, today)
         held_in, held_out = (held_in + amount, held_out) if incoming else (held_in, held_out + amount)
-        if incoming and inv.contract_id:
-            billed[inv.contract_id] += inv.subtotal
+        if incoming and contract_id:
+            billed[contract_id] += net
 
     report = report or finance.cost_report(ctx)
     finish = finish or ctx.db.scalar(select(func.max(Activity.early_finish)).where(

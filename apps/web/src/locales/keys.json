@@ -1504,6 +1504,7 @@
 "The file does not state its character set. Check names with accents or non-Latin letters",
 "The file has a dependency of an unknown type",
 "The file has more than {{p0}} issues",
+"The file has more than {{p0}} rows. Split it, or remove empty formatted rows.",
 "The file has no activities",
 "The file has no data rows",
 "The file has no issues",

@@ -6,19 +6,25 @@ an ``after_begin`` hook re-applies it to every new transaction, so a query that 
 filter returns nothing instead of another customer's data.
 """
 
+import asyncio
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from functools import lru_cache
+from weakref import WeakKeyDictionary
 
+import anyio
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.concurrency import run_in_threadpool
 
 from .config import get_settings
+from .errors import Busy
 
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+    size = get_settings().database_pool
+    return create_engine(get_settings().database_url, pool_pre_ping=True, pool_size=size // 2, max_overflow=size - size // 2)
 
 
 @lru_cache
@@ -67,9 +73,28 @@ def new_session() -> Session:
     return _factory()()
 
 
-def get_db() -> Iterator[Session]:
-    session = new_session()
+_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+WAIT_SECONDS = 15
+
+
+async def get_db() -> AsyncIterator[Session]:
+    """A session for one request, once a database connection is certain to be free for it.
+
+    Requests wait here, before they occupy a thread. Otherwise, under load, some requests hold a connection and wait for
+    a thread while all threads wait for a connection, and the whole process stands still until those waits time out.
+    Two connections stay outside the count, for the health check and the metrics.
+    """
+    slots = _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(get_settings().database_pool - 2))
     try:
-        yield session
+        await asyncio.wait_for(slots.acquire(), WAIT_SECONDS)
+    except TimeoutError:
+        raise Busy("The server is very busy. Try again in a moment.") from None
+    try:
+        session = new_session()
+        try:
+            yield session
+        finally:
+            with anyio.CancelScope(shield=True):  # give the connection back even if the browser has gone
+                await run_in_threadpool(session.close)
     finally:
-        session.close()
+        slots.release()

@@ -1504,6 +1504,7 @@
  "The file does not state its character set. Check names with accents or non-Latin letters": "فایل مجموعه‌ی نویسه‌هایش را اعلام نکرده است. نام‌های غیرلاتین را بررسی کنید",
  "The file has a dependency of an unknown type": "فایل وابستگی‌ای از نوع ناشناخته دارد",
  "The file has more than {{p0}} issues": "فایل بیش از {{p0}} مورد دارد",
+ "The file has more than {{p0}} rows. Split it, or remove empty formatted rows.": "فایل بیش از {{p0}} ردیف دارد. آن را چند بخش کنید یا ردیف‌های خالیِ قالب‌بندی‌شده را حذف کنید.",
  "The file has no activities": "فایل هیچ فعالیتی ندارد",
  "The file has no data rows": "فایل هیچ ردیف داده‌ای ندارد",
  "The file has no issues": "فایل هیچ موردی ندارد",

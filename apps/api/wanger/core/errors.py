@@ -39,3 +39,7 @@ class Invalid(AppError):
 
 class TooManyRequests(AppError):
     status, code = 429, "rate_limited"
+
+
+class Busy(AppError):
+    status, code = 503, "busy"

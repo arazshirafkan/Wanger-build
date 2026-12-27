@@ -49,6 +49,11 @@ A mix of reading pages without pauses, so each simulated user is far busier than
 30 requests at the same moment: one edit of an activity succeeded and 29 were told that it had changed; one payment of an
 invoice was accepted and 29 refused; 30 new RFIs received 30 different numbers.
 
+## Outgoing messages
+
+One worker delivered 2,000 webhooks to a local receiver at 169 per second. Every 50 messages it pauses for 0.2 seconds. A
+receiver that does not answer costs 10 seconds, after which its other messages wait two minutes.
+
 ## What the measurements changed
 
 | Problem found | Before | After |

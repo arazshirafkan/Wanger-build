@@ -5,6 +5,7 @@ import socketserver
 import threading
 import uuid
 
+import httpx
 import pytest
 from sqlalchemy import func, select, update
 
@@ -112,6 +113,33 @@ def test_giving_up_removes_the_link(outbox, settings):
     db.commit()
     worker.tick()
     assert (row().status, row().body) == ("failed", "(not sent)")
+
+
+def test_a_dead_webhook_does_not_hold_up_other_organizations(settings, monkeypatch):
+    settings.webhook_allow_private_networks = True
+    dead, fine = World(), World()
+    calls = []
+
+    def deliver(hook, delivery, client):
+        calls.append(str(hook.organization_id))
+        if str(hook.organization_id) == dead.owner.org:
+            raise httpx.ConnectTimeout("no answer")
+    monkeypatch.setattr(outbound, "_deliver", deliver)
+    with new_session() as db:
+        set_system(db)
+        db.execute(update(WebhookDelivery).values(status="failed"))  # what other tests left behind
+        db.commit()
+    for w in (dead, fine):
+        w.owner.o("POST", "/webhooks", {"url": "http://127.0.0.1:9/hook", "events": ["tasks.created"]}, 201)
+        for n in range(5):
+            w.owner.new("tasks", title=f"{n}")
+    worker.tick()
+    assert calls.count(dead.owner.org) == 1 and calls.count(fine.owner.org) == 5
+    with new_session() as db:  # nothing is lost, and waiting does not count as an attempt
+        set_system(db)
+        rows = db.execute(select(WebhookDelivery.status, WebhookDelivery.attempts).where(
+            WebhookDelivery.organization_id == uuid.UUID(dead.owner.org))).all()
+        assert sorted(rows) == [("pending", 0)] * 4 + [("pending", 1)]
 
 
 def test_clean_up_deletes_old_copies_and_respects_each_retention_period():

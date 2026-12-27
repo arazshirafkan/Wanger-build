@@ -50,7 +50,7 @@ Alertmanager with your e-mail or chat to `infrastructure/monitoring/prometheus.y
 ## Updates and going back
 
 1. `scripts/backup.sh`
-2. Get the new version, `docker compose up --build -d --wait`. The API container runs the migrations before it starts.
+2. Get the new version, `docker compose up --build -d --wait`. A one-time container runs the migrations; the API starts only if they succeed.
 3. If it does not become healthy, go back: check out the previous version and restore the backup into an empty
    installation. Migrations have a downgrade and tests run it on an empty database, but going back over real data loses
    what the new columns held, so the backup is the supported way.

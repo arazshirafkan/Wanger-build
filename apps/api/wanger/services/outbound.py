@@ -13,7 +13,7 @@ from email.utils import format_datetime
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
@@ -23,6 +23,7 @@ from ..models import OutboundEmail, Webhook, WebhookDelivery
 
 log = logging.getLogger("wanger.outbound")
 MAX_ATTEMPTS = 8
+PAUSE = dt.timedelta(minutes=2)
 
 
 def _next_attempt(attempts: int) -> dt.datetime:
@@ -123,7 +124,11 @@ def _deliver(hook: Webhook, delivery: WebhookDelivery, client: httpx.Client) -> 
 
 
 def send_webhooks(db: Session, limit: int = 50) -> int:
-    """One transaction per delivery: a slow receiver holds only its own row, and a crash repeats at most one."""
+    """One transaction per delivery: a slow receiver holds only its own row, and a crash repeats at most one.
+
+    A receiver that does not answer costs ten seconds. Its other messages then wait two minutes, so that one dead address
+    cannot hold up every other organization.
+    """
     with httpx.Client(timeout=10, follow_redirects=False, trust_env=False) as client:
         for done in range(limit):
             row = db.execute(
@@ -147,5 +152,12 @@ def send_webhooks(db: Session, limit: int = 50) -> int:
                 if delivery.attempts >= MAX_ATTEMPTS or hook.deleted_at is not None:
                     delivery.status = "failed"
                 delivery.next_attempt_at = _next_attempt(delivery.attempts)
+                if isinstance(exc, httpx.TransportError):
+                    now = dt.datetime.now(dt.UTC)
+                    rest = select(WebhookDelivery.id).where(
+                        WebhookDelivery.webhook_id == hook.id, WebhookDelivery.status == "pending",
+                        WebhookDelivery.id != delivery.id, WebhookDelivery.next_attempt_at < now + PAUSE)
+                    db.execute(update(WebhookDelivery).where(WebhookDelivery.id.in_(rest.with_for_update(skip_locked=True)))
+                               .values(next_attempt_at=now + PAUSE).execution_options(synchronize_session=False))
             db.commit()
     return limit

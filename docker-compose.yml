@@ -38,7 +38,8 @@ services:
   worker:
     <<: *api
     command: ["python", "-m", "wanger.worker"]
-    healthcheck: { disable: true }
+    healthcheck: # one round takes minutes at most, even when every receiver is slow
+      test: ["CMD", "python", "-c", "import os, time; assert time.time() - os.stat('/tmp/wanger-worker-alive').st_mtime < 900"]
     depends_on: { migrate: { condition: service_completed_successfully } }
   web:
     build: apps/web

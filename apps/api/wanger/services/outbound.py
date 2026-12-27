@@ -6,8 +6,10 @@ import json
 import logging
 import smtplib
 import socket
+import ssl
 import uuid
 from email.message import EmailMessage
+from email.utils import format_datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,38 +25,65 @@ log = logging.getLogger("wanger.outbound")
 MAX_ATTEMPTS = 8
 
 
+def _next_attempt(attempts: int) -> dt.datetime:
+    """30 seconds, 2 minutes, 8 minutes … about 4.5 days after the first of eight attempts."""
+    return dt.datetime.now(dt.UTC) + dt.timedelta(seconds=30 * 4 ** (attempts - 1))
+
+
 def queue_email(db: Session, recipient: str, subject: str, body: str) -> None:
     db.add(OutboundEmail(id=uuid.uuid4(), recipient=recipient, subject=subject, body=body, status="pending",
-                         attempts=0))
+                         attempts=0, next_attempt_at=dt.datetime.now(dt.UTC)))
+
+
+def _smtp() -> smtplib.SMTP:
+    s = get_settings()
+    assert s.smtp_host
+    # Without an explicit context smtplib accepts any certificate, so anyone on the way could read the password.
+    trusted = ssl.create_default_context()
+    if s.smtp_security == "tls":
+        smtp: smtplib.SMTP = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=15, context=trusted)
+    else:
+        smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=15)
+        if s.smtp_security == "starttls":
+            smtp.starttls(context=trusted)
+    if s.smtp_username:
+        smtp.login(s.smtp_username, s.smtp_password or "")
+    return smtp
 
 
 def send_emails(db: Session, limit: int = 50) -> int:
-    """Without SMTP settings mail stays queued; it is never reported as sent."""
+    """Without SMTP settings mail stays queued; it is never reported as sent.
+
+    Each message is committed on its own, so a crash repeats at most one.
+    """
     s = get_settings()
     if not s.smtp_host:
         return 0
-    rows = list(db.scalars(select(OutboundEmail).where(
-        OutboundEmail.status == "pending").order_by(OutboundEmail.created_at).limit(limit).with_for_update(
-        skip_locked=True)))
-    for mail in rows:
+    for done in range(limit):
+        mail = db.scalar(select(OutboundEmail).where(
+            OutboundEmail.status == "pending", OutboundEmail.next_attempt_at <= dt.datetime.now(dt.UTC))
+            .order_by(OutboundEmail.next_attempt_at).limit(1).with_for_update(skip_locked=True))
+        if mail is None:
+            db.rollback()
+            return done
         msg = EmailMessage()
         msg["From"], msg["To"], msg["Subject"] = s.smtp_from, mail.recipient, mail.subject
+        msg["Message-ID"], msg["Date"] = f"<{mail.id}@wanger-build>", format_datetime(dt.datetime.now(dt.UTC))
         msg.set_content(mail.body)
         mail.attempts += 1
         try:
-            with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=15) as smtp:
-                if s.smtp_username:
-                    smtp.starttls()
-                    smtp.login(s.smtp_username, s.smtp_password or "")
+            with _smtp() as smtp:
                 smtp.send_message(msg)
             # Message bodies contain single-use links, so they are not kept once sent.
             mail.status, mail.body, mail.last_error = "sent", "(sent)", None
         except (OSError, smtplib.SMTPException) as exc:
             mail.last_error = type(exc).__name__
+            mail.next_attempt_at = _next_attempt(mail.attempts)
             if mail.attempts >= MAX_ATTEMPTS:
-                mail.status = "failed"
-    db.commit()
-    return len(rows)
+                mail.status, mail.body = "failed", "(not sent)"
+            log.warning("e-mail not sent", extra={"email": str(mail.id), "attempts": mail.attempts, "reason": mail.last_error})
+        db.commit()
+    return limit
 
 
 def check_target(url: str) -> tuple[str, str]:
@@ -94,15 +123,19 @@ def _deliver(hook: Webhook, delivery: WebhookDelivery, client: httpx.Client) -> 
 
 
 def send_webhooks(db: Session, limit: int = 50) -> int:
-    now = dt.datetime.now(dt.UTC)
-    rows = db.execute(
-        select(WebhookDelivery, Webhook).join(Webhook, Webhook.id == WebhookDelivery.webhook_id)
-        .where(WebhookDelivery.status == "pending", WebhookDelivery.next_attempt_at <= now,
-               or_(Webhook.is_active, Webhook.deleted_at.is_not(None)))
-        .order_by(WebhookDelivery.next_attempt_at).limit(limit)
-        .with_for_update(skip_locked=True, of=WebhookDelivery)).all()
+    """One transaction per delivery: a slow receiver holds only its own row, and a crash repeats at most one."""
     with httpx.Client(timeout=10, follow_redirects=False, trust_env=False) as client:
-        for delivery, hook in rows:
+        for done in range(limit):
+            row = db.execute(
+                select(WebhookDelivery, Webhook).join(Webhook, Webhook.id == WebhookDelivery.webhook_id)
+                .where(WebhookDelivery.status == "pending", WebhookDelivery.next_attempt_at <= dt.datetime.now(dt.UTC),
+                       or_(Webhook.is_active, Webhook.deleted_at.is_not(None)))
+                .order_by(WebhookDelivery.next_attempt_at).limit(1)
+                .with_for_update(skip_locked=True, of=WebhookDelivery)).first()
+            if row is None:
+                db.rollback()
+                return done
+            delivery, hook = row
             delivery.attempts += 1
             try:
                 if hook.deleted_at is not None:
@@ -113,6 +146,6 @@ def send_webhooks(db: Session, limit: int = 50) -> int:
                 delivery.last_error = str(exc)[:500] or type(exc).__name__
                 if delivery.attempts >= MAX_ATTEMPTS or hook.deleted_at is not None:
                     delivery.status = "failed"
-                delivery.next_attempt_at = now + dt.timedelta(seconds=30 * 4 ** (delivery.attempts - 1))
-    db.commit()
-    return len(rows)
+                delivery.next_attempt_at = _next_attempt(delivery.attempts)
+            db.commit()
+    return limit

@@ -42,6 +42,8 @@ class Settings(BaseSettings):
 
     smtp_host: str | None = None
     smtp_port: int = 587
+    # starttls: port 587; tls: port 465; none: only for a mail server on the same machine
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
     smtp_username: str | None = None
     smtp_password: str | None = None
     smtp_from: str = "Wanger Build <no-reply@localhost>"

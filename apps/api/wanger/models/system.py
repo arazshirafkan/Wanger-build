@@ -135,9 +135,11 @@ class AIInteraction(Base, OrgRow):
 
 class OutboundEmail(Base, Entity):
     __tablename__ = "outbound_emails"
+    __table_args__ = (Index("ix_outbound_emails_due", "status", "next_attempt_at"),)
     recipient: Mapped[str] = s(254, req=True)
     subject: Mapped[str] = s(200, req=True)
     body: Mapped[str] = long(req=True)
     status: Mapped[str] = choice("pending sent failed", "pending")
     attempts: Mapped[int] = integer(default=0)
+    next_attempt_at: Mapped[dt.datetime] = ts(req=True)
     last_error: Mapped[str | None] = s(500)

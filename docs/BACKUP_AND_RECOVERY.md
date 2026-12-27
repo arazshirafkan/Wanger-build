@@ -37,9 +37,10 @@ indexes, triggers, policies and grants; the database role; every row of every ta
 organization still sees only its own rows. With `--sample` it also compares reports of two organizations as a user, opens a
 document, and checks that one cannot open the other's. CI runs it on every push. Nobody should be working meanwhile.
 
-**Last local result, 27 December 2026:** 103 tables with 28,260 rows, 97 policies, 385 foreign keys, 379 indexes and
-25 files were identical. 96 tables × 17 organizations showed no foreign row. A wrong passphrase, a damaged file and an
-occupied installation were refused. It took 39 seconds; your volumes will take longer, so time your own rehearsal.
+**Last local result, 27 December 2026:** 103 tables with 548,500 rows, 97 policies, 385 foreign keys, 380 indexes and
+58 files (173 MB, unencrypted) were identical. 96 tables × 20 organizations showed no foreign row. Backup took 10 seconds;
+restore, comparison and start 34. In earlier runs a wrong passphrase, a damaged file and an occupied installation were
+refused. Your volumes differ, so time your own rehearsal.
 
 The first version of the restore script had lost the default rights on the schema. This check found it.
 
